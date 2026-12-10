@@ -58,6 +58,52 @@ export class SecurePathValidator {
 	 * @throws SecurityError if the path is invalid or attempts traversal
 	 */
 	validatePath(userPath: string): string {
+		const normalized = this.resolveLexical(userPath);
+
+		// Layer 8: Real path verification (optional, only for existing files)
+		// This helps prevent symlink attacks
+		if (fs.existsSync(normalized)) {
+			try {
+				const realPath = fs.realpathSync(normalized);
+				if (!this.isWithinVault(realPath)) {
+					throw new SecurityError('Resolved path escapes vault boundary', 'SYMLINK_ESCAPE');
+				}
+			} catch {
+				// File system error, let it pass for now
+			}
+		}
+
+		return this.toVaultRelativePosix(normalized);
+	}
+
+	/**
+	 * Pure in-memory lexical validation and normalization (Layers 1-7 of
+	 * `validatePath`, without filesystem `existsSync`/`realpathSync` calls).
+	 *
+	 * Rejects non-string, empty/whitespace-only, dangerous-pattern, absolute,
+	 * and vault-escaping paths; returns the normalized vault-relative POSIX
+	 * path or `null` when invalid.
+	 */
+	validatePathLexical(userPath: string): string | null {
+		if (!userPath || typeof userPath !== 'string' || userPath.trim().length === 0) {
+			return null;
+		}
+		try {
+			const normalized = this.resolveLexical(userPath);
+			return this.toVaultRelativePosix(normalized);
+		} catch (error) {
+			if (error instanceof SecurityError) {
+				return null;
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Layers 1-7 of path validation (purely lexical, zero `fs` calls).
+	 * Returns the normalized absolute path within the vault.
+	 */
+	private resolveLexical(userPath: string): string {
 		// Layer 1: Null/undefined check
 		if (!userPath || typeof userPath !== 'string') {
 			throw new SecurityError('Invalid path: path must be a non-empty string', 'INVALID_PATH');
@@ -88,21 +134,12 @@ export class SecurePathValidator {
 			throw new SecurityError('Path escapes vault boundary', 'VAULT_ESCAPE');
 		}
 
-		// Layer 8: Real path verification (optional, only for existing files)
-		// This helps prevent symlink attacks
-		if (fs.existsSync(normalized)) {
-			try {
-				const realPath = fs.realpathSync(normalized);
-				if (!this.isWithinVault(realPath)) {
-					throw new SecurityError('Resolved path escapes vault boundary', 'SYMLINK_ESCAPE');
-				}
-			} catch {
-				// File system error, let it pass for now
-			}
-		}
+		return normalized;
+	}
 
+	private toVaultRelativePosix(normalizedAbsPath: string): string {
 		// Return the path relative to vault root for Obsidian API
-		const relativePath = path.relative(this.baseDir, normalized);
+		const relativePath = path.relative(this.baseDir, normalizedAbsPath);
 		
 		// Final safety check - relative path shouldn't start with ..
 		if (relativePath.startsWith('..')) {
@@ -156,6 +193,18 @@ export class SecurePathValidator {
 		const checkPathWithSep = checkPath + path.sep;
 		
 		return checkPath === vaultPath || checkPathWithSep.startsWith(vaultPathWithSep);
+	}
+
+	/**
+	 * Lexical-only variant of `isInsideDir` (no filesystem `realpathSync` calls).
+	 * Used for bulk vault enumerations such as file counts where calling
+	 * `realpathSync` per file across large vaults would block the UI thread.
+	 */
+	isLexicallyInsideDir(userPath: string, dirRel: string): boolean {
+		const normalizedDir = normalizePath(dirRel).replace(/^\/+/, '');
+		const dir = path.resolve(this.baseDir, normalizedDir);
+		const candidate = path.resolve(this.baseDir, normalizePath(userPath));
+		return this.segmentsStartWith(candidate, dir);
 	}
 
 	/**

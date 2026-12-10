@@ -15,7 +15,9 @@ export {
 } from './vault-security-manager';
 
 export {
-	SecureObsidianAPI
+	SecureObsidianAPI,
+	type ActiveFileMetadata,
+	type VaultFileCounts
 } from './secure-obsidian-api';
 
 export {
