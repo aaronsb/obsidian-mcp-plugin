@@ -1,5 +1,5 @@
-import { App, TFile } from 'obsidian';
-import { ActiveFileMetadata, ObsidianAPI, PatchParams, VaultFileCounts } from '../utils/obsidian-api';
+import { App } from 'obsidian';
+import { ObsidianAPI, PatchParams } from '../utils/obsidian-api';
 import {
 	VaultSecurityManager,
 	OperationType,
@@ -11,6 +11,19 @@ import { SecurityError } from './path-validator';
 import { ObsidianConfig, ObsidianFile, ObsidianFileResponse } from '../types/obsidian';
 import { BaseYAML } from '../types/bases-yaml';
 import { Debug } from '../utils/debug';
+
+export interface ActiveFileMetadata {
+	name: string;
+	path: string;
+	basename: string;
+	extension: string;
+}
+
+export interface VaultFileCounts {
+	total: number;
+	markdown: number;
+	attachments: number;
+}
 
 /** Minimal plugin interface for security-relevant properties.
  * Includes ObsidianAPIPluginRef fields so the same object can be passed to the base class. */
@@ -116,19 +129,10 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	 * Active file metadata (name, path, basename, extension) for resources such
 	 * as `obsidian://vault-info`. Applies the same READ path validation as
 	 * `getActiveFile()` without reading file contents from disk, and returns
-	 * metadata from the validated file instance directly.
+	 * the metadata snapshotted prior to validation.
 	 */
 	async getActiveFileMetadata(): Promise<ActiveFileMetadata | null> {
-		const activeFile = await this.validateActiveFile(OperationType.READ, 'getActiveFileMetadata');
-		if (!activeFile) {
-			return null;
-		}
-		return {
-			name: activeFile.name,
-			path: activeFile.path,
-			basename: activeFile.basename,
-			extension: activeFile.extension
-		};
+		return this.validateActiveFile(OperationType.READ, 'getActiveFileMetadata');
 	}
 
 	/**
@@ -160,25 +164,34 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	 * reports "No active file".
 	 *
 	 * The base method looks the active file up again. If a different file is
-	 * active by then, the call is refused rather than letting the check apply
-	 * to one file and the operation to another.
+	 * active by then — or the active `TFile`'s path was mutated in place during
+	 * validation — the call is refused rather than letting the check apply to
+	 * one file and the operation to another.
 	 */
-	private async validateActiveFile(type: OperationType, method: string, context: Record<string, unknown> = {}): Promise<TFile | null> {
+	private async validateActiveFile(type: OperationType, method: string, context: Record<string, unknown> = {}): Promise<ActiveFileMetadata | null> {
 		const activeFile = this.getApp().workspace?.getActiveFile?.() ?? null;
 		const before = activeFile?.path;
+		const snapshot: ActiveFileMetadata | null = activeFile
+			? {
+				name: activeFile.name,
+				path: activeFile.path,
+				basename: activeFile.basename,
+				extension: activeFile.extension
+			}
+			: null;
 		await this.security.validateOperation({
 			type,
 			...(before !== undefined ? { path: before } : {}),
 			context: { method, ...context }
 		});
 		const after = this.getApp().workspace?.getActiveFile?.()?.path;
-		if (after !== before) {
+		if (after !== before || (activeFile && activeFile.path !== before)) {
 			throw new SecurityError(
 				`The active file changed while '${method}' was being checked; nothing was done`,
 				'ACTIVE_FILE_CHANGED'
 			);
 		}
-		return activeFile;
+		return snapshot;
 	}
 
 	// Note: searchSimple doesn't exist in base ObsidianAPI

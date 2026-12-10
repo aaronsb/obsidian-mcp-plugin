@@ -303,26 +303,36 @@ export class VaultSecurityManager {
 	 * Fast, pure in-memory check for whether a vault file path is visible to
 	 * READ enumerations (such as `obsidian://vault-info` file counts).
 	 *
-	 * Applies the same read-visibility policy as `validateOperation` — READ
-	 * permission, config directory protection, `.mcpignore` / `blockedPaths`,
-	 * and (when path validation is enabled) `allowedPaths` and `sandboxMode` —
-	 * without per-file filesystem `realpathSync` calls or audit-log writes.
+	 * Matches `validateOperation`'s READ visibility policy without per-file
+	 * filesystem `realpathSync` calls or audit-log writes:
+	 * - Always enforces `permissions.read`, non-empty/no-null-byte input, and
+	 *   config-directory protection (even when `pathValidation === 'disabled'`).
+	 * - When `pathValidation !== 'disabled'`, lexically validates and normalizes
+	 *   the path, then enforces `.mcpignore`, `blockedPaths`, `allowedPaths`,
+	 *   and `sandboxMode`.
 	 */
 	isPathReadable(filePath: string): boolean {
 		if (!this.isOperationAllowed(OperationType.READ)) {
 			return false;
 		}
+		if (!filePath || typeof filePath !== 'string' || filePath.trim().length === 0 || filePath.includes('\0')) {
+			return false;
+		}
 		if (this.validator.isLexicallyInsideDir(filePath, this.configDir)) {
 			return false;
 		}
-		if (this.isPathBlocked(filePath)) {
-			return false;
-		}
 		if (this.settings.pathValidation !== 'disabled') {
-			if (!this.isPathAllowed(filePath)) {
+			const normalizedPath = this.validator.validatePathLexical(filePath);
+			if (!normalizedPath) {
 				return false;
 			}
-			if (this.settings.sandboxMode && !filePath.startsWith(this.settings.sandboxMode)) {
+			if (this.isPathBlocked(normalizedPath, true)) {
+				return false;
+			}
+			if (!this.isPathAllowed(normalizedPath)) {
+				return false;
+			}
+			if (this.settings.sandboxMode && !this.validator.isLexicallyInsideDir(normalizedPath, this.settings.sandboxMode)) {
 				return false;
 			}
 		}
@@ -390,37 +400,53 @@ export class VaultSecurityManager {
 	/**
 	 * Checks if a path is in the blocked list
 	 */
-	private isPathBlocked(path: string): boolean {
-		Debug.log(`🔍 Checking if path is blocked: "${path}"`);
+	private isPathBlocked(path: string, quiet = false): boolean {
+		if (!quiet) {
+			Debug.log(`🔍 Checking if path is blocked: "${path}"`);
+		}
 		
 		// Always block access to .mcpignore file itself for security
 		if (path === '.mcpignore' || path === '/.mcpignore') {
-			Debug.log(`Path blocked - .mcpignore file is protected: ${path}`);
+			if (!quiet) {
+				Debug.log(`Path blocked - .mcpignore file is protected: ${path}`);
+			}
 			return true;
 		}
 
 		// Check .mcpignore patterns if available
-		Debug.log(`🔍 .mcpignore check - ignoreManager: ${!!this.ignoreManager}, enabled: ${this.ignoreManager?.getEnabled()}`);
+		if (!quiet) {
+			Debug.log(`🔍 .mcpignore check - ignoreManager: ${!!this.ignoreManager}, enabled: ${this.ignoreManager?.getEnabled()}`);
+		}
 		if (this.ignoreManager && this.ignoreManager.getEnabled()) {
 			const isExcluded = this.ignoreManager.isExcluded(path);
-			Debug.log(`🔍 .mcpignore exclusion check for "${path}": ${isExcluded}`);
+			if (!quiet) {
+				Debug.log(`🔍 .mcpignore exclusion check for "${path}": ${isExcluded}`);
+			}
 			if (isExcluded) {
-				Debug.log(`Path blocked by .mcpignore: ${path}`);
+				if (!quiet) {
+					Debug.log(`Path blocked by .mcpignore: ${path}`);
+				}
 				return true;
 			}
 		}
 
 		// Then check blockedPaths setting
-		Debug.log(`🔍 blockedPaths check - array: ${JSON.stringify(this.settings.blockedPaths)}`);
+		if (!quiet) {
+			Debug.log(`🔍 blockedPaths check - array: ${JSON.stringify(this.settings.blockedPaths)}`);
+		}
 		if (!this.settings.blockedPaths || this.settings.blockedPaths.length === 0) {
-			Debug.log(`🔍 No blockedPaths configured, path "${path}" is not blocked`);
+			if (!quiet) {
+				Debug.log(`🔍 No blockedPaths configured, path "${path}" is not blocked`);
+			}
 			return false;
 		}
 
 		const isBlockedBySettings = this.settings.blockedPaths.some(pattern => 
 			this.matchesPattern(path, pattern)
 		);
-		Debug.log(`🔍 blockedPaths pattern match result for "${path}": ${isBlockedBySettings}`);
+		if (!quiet) {
+			Debug.log(`🔍 blockedPaths pattern match result for "${path}": ${isBlockedBySettings}`);
+		}
 		
 		return isBlockedBySettings;
 	}

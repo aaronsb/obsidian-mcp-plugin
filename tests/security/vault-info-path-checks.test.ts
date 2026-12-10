@@ -25,9 +25,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { App, TFile } from 'obsidian';
 import { MCPServerPool } from '../../src/utils/mcp-server-pool';
-import { SecureObsidianAPI, SecurityError } from '../../src/security';
+import { SecureObsidianAPI, SecurityError, VaultSecurityManager } from '../../src/security';
 import type { SecuritySettings } from '../../src/security';
 import { MCPIgnoreManager } from '../../src/security/mcp-ignore-manager';
+import { Debug } from '../../src/utils/debug';
 
 jest.mock('obsidian');
 
@@ -95,6 +96,10 @@ async function setup(opts: SetupOptions = {}) {
 
   const fileList = (opts.files ?? ['notes/today.md']).map(mkFile);
   const readSpy = jest.fn(async () => 'should not be read');
+  const getActiveFileSpy = jest.fn(current);
+  const getFilesSpy = jest.fn(() => fileList);
+  const getMarkdownFilesSpy = jest.fn(() => fileList.filter(f => f.extension === 'md'));
+  const getAllLoadedFilesSpy = jest.fn(() => fileList);
 
   const app = {
     vault: {
@@ -104,16 +109,16 @@ async function setup(opts: SetupOptions = {}) {
       getAbstractFileByPath: (p: string) => fileList.find(f => f.path === p) ?? null,
       read: readSpy,
       cachedRead: readSpy,
-      getFiles: () => fileList,
-      getMarkdownFiles: () => fileList.filter(f => f.extension === 'md'),
-      getAllLoadedFiles: () => fileList,
+      getFiles: getFilesSpy,
+      getMarkdownFiles: getMarkdownFilesSpy,
+      getAllLoadedFiles: getAllLoadedFilesSpy,
     },
     fileManager: {
       trashFile: async () => undefined,
       renameFile: async () => undefined,
     },
     metadataCache: { getFileCache: () => ({}), resolvedLinks: {} },
-    workspace: { getActiveFile: current, getLeaf: () => null },
+    workspace: { getActiveFile: getActiveFileSpy, getLeaf: () => null },
   } as unknown as App;
 
   const ignoreManager = opts.ignoreContent === null
@@ -149,7 +154,17 @@ async function setup(opts: SetupOptions = {}) {
     pool.shutdown();
   };
 
-  return { api, pool, readSpy, readVaultInfo, cleanup };
+  return {
+    api,
+    pool,
+    readSpy,
+    getActiveFileSpy,
+    getFilesSpy,
+    getMarkdownFilesSpy,
+    getAllLoadedFilesSpy,
+    readVaultInfo,
+    cleanup,
+  };
 }
 
 const codeOf = async (p: Promise<unknown>) => {
@@ -363,6 +378,51 @@ describe('obsidian://vault-info path checks (#362)', () => {
         await cleanup();
       }
     });
+
+    it('refuses with ACTIVE_FILE_CHANGED when the active TFile.path is mutated in place during validation', async () => {
+      const mutableFile = mkFile('notes/today.md');
+      const app = {
+        vault: {
+          configDir: '.obsidian',
+          adapter: { basePath: '/test/vault' },
+          getName: () => 'test-vault',
+          getFiles: () => [mutableFile],
+        },
+        workspace: {
+          getActiveFile: () => mutableFile,
+        },
+      } as unknown as App;
+      const api = new SecureObsidianAPI(app, undefined, { settings: { readOnlyMode: false } } as never, PERMISSIVE);
+
+      // Mutate TFile.path in place during the microtask yield inside validateOperation.
+      const validateSpy = jest.spyOn(
+        (api as unknown as { security: VaultSecurityManager }).security,
+        'validateOperation'
+      ).mockImplementationOnce(async () => {
+        (mutableFile as unknown as { path: string }).path = 'private/diary.md';
+        return { type: 'read', path: 'notes/today.md', validatedAt: Date.now() } as never;
+      });
+
+      try {
+        expect(await codeOf(api.getActiveFileMetadata())).toBe('ACTIVE_FILE_CHANGED');
+      } finally {
+        validateSpy.mockRestore();
+      }
+    });
+
+    it('rethrows non-SecurityError from getActiveFileMetadata instead of swallowing it as activeFile: null', async () => {
+      const spy = jest
+        .spyOn(SecureObsidianAPI.prototype, 'getActiveFileMetadata')
+        .mockRejectedValueOnce(new Error('unexpected workspace failure'));
+
+      const { readVaultInfo, cleanup } = await setup({ active: 'notes/today.md' });
+      try {
+        await expect(readVaultInfo()).rejects.toThrow(/unexpected workspace failure/);
+      } finally {
+        spy.mockRestore();
+        await cleanup();
+      }
+    });
   });
 
   describe('planted bypass check', () => {
@@ -375,12 +435,42 @@ describe('obsidian://vault-info path checks (#362)', () => {
         .spyOn(SecureObsidianAPI.prototype, 'getActiveFileMetadata')
         .mockRejectedValueOnce(new SecurityError('planted refusal', 'PATH_BLOCKED'));
 
-      const { readVaultInfo, cleanup } = await setup({ active: 'notes/today.md' });
+      const { readVaultInfo, getActiveFileSpy, cleanup } = await setup({ active: 'notes/today.md' });
       try {
         const { text, data } = await readVaultInfo();
         expect(spy).toHaveBeenCalledTimes(1);
+        expect(getActiveFileSpy).toHaveBeenCalledTimes(0);
         expect(data.activeFile).toBeNull();
         expect(text).not.toContain('notes/today.md');
+      } finally {
+        spy.mockRestore();
+        await cleanup();
+      }
+    });
+
+    it('routes vault-info file counts strictly through SecureObsidianAPI (not app.vault directly)', async () => {
+      const plantedCounts = { total: 99, markdown: 42, attachments: 57 };
+      const spy = jest
+        .spyOn(SecureObsidianAPI.prototype, 'getVaultFileCounts')
+        .mockReturnValueOnce(plantedCounts);
+
+      const {
+        readVaultInfo,
+        getFilesSpy,
+        getMarkdownFilesSpy,
+        getAllLoadedFilesSpy,
+        cleanup,
+      } = await setup({
+        active: 'notes/today.md',
+        files: ['notes/today.md', 'private/diary.md'],
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(getFilesSpy).toHaveBeenCalledTimes(0);
+        expect(getMarkdownFilesSpy).toHaveBeenCalledTimes(0);
+        expect(getAllLoadedFilesSpy).toHaveBeenCalledTimes(0);
+        expect(data.files).toEqual(plantedCounts);
       } finally {
         spy.mockRestore();
         await cleanup();
@@ -453,6 +543,207 @@ describe('obsidian://vault-info path checks (#362)', () => {
         });
       } finally {
         await cleanup();
+      }
+    });
+
+    it('enforces sandboxMode with segment-boundary matching (rejecting sibling-prefix folders)', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        active: 'sandbox/ok.md',
+        files: [
+          'sandbox/ok.md',
+          'sandbox/diagram.png',
+          'sandbox-secret/diary.md',
+          'sandbox-secret/photo.png',
+          'other/note.md',
+        ],
+        security: { ...PERMISSIVE, sandboxMode: 'sandbox' },
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(data.files).toEqual({
+          total: 2,
+          markdown: 1,
+          attachments: 1,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('enforces allowedPaths in file counts', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        active: 'notes/today.md',
+        files: ['notes/today.md', 'notes/pic.png', 'archive/old.md', 'other/secret.pdf'],
+        security: { ...PERMISSIVE, allowedPaths: ['notes/*'] },
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(data.files).toEqual({
+          total: 2,
+          markdown: 1,
+          attachments: 1,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('omits activeFile and counts zero files when permissions.read is false', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        active: 'notes/today.md',
+        files: ['notes/today.md', 'notes/diagram.png'],
+        security: {
+          ...PERMISSIVE,
+          permissions: {
+            read: false,
+            create: true,
+            update: true,
+            delete: true,
+            move: true,
+            rename: true,
+            execute: true,
+          },
+        },
+      });
+      try {
+        const { text, data } = await readVaultInfo();
+        expect(data.activeFile).toBeNull();
+        expect(text).not.toContain('today.md');
+        expect(data.files).toEqual({
+          total: 0,
+          markdown: 0,
+          attachments: 0,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('excludes a custom vault configDir from file counts', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        configDir: '.my-config',
+        active: 'notes/today.md',
+        files: ['notes/today.md', '.my-config/app.json', '.my-config/snippets/theme.css', '.obsidian/note.md'],
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(data.files).toEqual({
+          total: 2,
+          markdown: 2,
+          attachments: 0,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('keeps look-alike folders outside configDir (.obsidian-notes/a.md) in file counts', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        active: 'notes/today.md',
+        files: ['notes/today.md', '.obsidian-notes/a.md', '.obsidian/app.json'],
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(data.files).toEqual({
+          total: 2,
+          markdown: 2,
+          attachments: 0,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('keeps activeFile and file counts consistent when pathValidation is disabled', async () => {
+      const { readVaultInfo, cleanup } = await setup({
+        active: 'private/diary.md',
+        files: ['notes/today.md', 'private/diary.md', 'restricted/hr.md', '.obsidian/app.json'],
+        security: {
+          ...PERMISSIVE,
+          pathValidation: 'disabled',
+          blockedPaths: ['restricted/*'],
+        },
+      });
+      try {
+        const { data } = await readVaultInfo();
+        // With pathValidation disabled, validateOperation allows non-configDir paths
+        // while still protecting configDir; file counts apply the exact same policy.
+        expect(data.activeFile).toEqual({
+          name: 'diary.md',
+          path: 'private/diary.md',
+          basename: 'diary',
+          extension: 'md',
+        });
+        expect(data.files).toEqual({
+          total: 3,
+          markdown: 3,
+          attachments: 0,
+        });
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
+  describe('VaultSecurityManager.isPathReadable lexical validation and normalization', () => {
+    function makeManager(settings: Partial<SecuritySettings> = {}, ignoreManager?: MCPIgnoreManager) {
+      const app = {
+        vault: {
+          configDir: '.obsidian',
+          adapter: { basePath: '/test/vault' },
+        },
+      } as unknown as App;
+      return new VaultSecurityManager(app, { ...PERMISSIVE, ...settings }, ignoreManager);
+    }
+
+    it('rejects traversal, absolute, empty, whitespace, and null-byte paths', () => {
+      const manager = makeManager();
+      expect(manager.isPathReadable('../etc/passwd')).toBe(false);
+      expect(manager.isPathReadable('/etc/passwd')).toBe(false);
+      expect(manager.isPathReadable('notes/../../secret')).toBe(false);
+      expect(manager.isPathReadable('')).toBe(false);
+      expect(manager.isPathReadable('   ')).toBe(false);
+      expect(manager.isPathReadable('notes/a\0b.md')).toBe(false);
+      expect(manager.isPathReadable(null as unknown as string)).toBe(false);
+    });
+
+    it('blocks .mcpignore bypass forms (./.mcpignore and notes/../.mcpignore)', () => {
+      const manager = makeManager();
+      expect(manager.isPathReadable('./.mcpignore')).toBe(false);
+      expect(manager.isPathReadable('notes/../.mcpignore')).toBe(false);
+    });
+
+    it('normalizes backslashes before checking blockedPaths', () => {
+      const manager = makeManager({ blockedPaths: ['private/*'] });
+      expect(manager.isPathReadable('private\\diary.md')).toBe(false);
+      expect(manager.isPathReadable('notes\\today.md')).toBe(true);
+    });
+
+    it('normalizes leading ./ before checking allowedPaths', () => {
+      const manager = makeManager({ allowedPaths: ['notes/*'] });
+      expect(manager.isPathReadable('./notes/today.md')).toBe(true);
+      expect(manager.isPathReadable('./other/today.md')).toBe(false);
+    });
+
+    it('enforces sandboxMode segment boundaries with leading/trailing slashes', () => {
+      const plain = makeManager({ sandboxMode: 'sandbox' });
+      expect(plain.isPathReadable('sandbox/ok.md')).toBe(true);
+      expect(plain.isPathReadable('sandbox-secret/diary.md')).toBe(false);
+
+      const slashed = makeManager({ sandboxMode: '/sandbox/' });
+      expect(slashed.isPathReadable('sandbox/ok.md')).toBe(true);
+      expect(slashed.isPathReadable('sandbox-secret/diary.md')).toBe(false);
+    });
+
+    it('does not emit per-file Debug.log calls during isPathReadable checks', () => {
+      const manager = makeManager({ blockedPaths: ['private/*'] });
+      const debugSpy = jest.spyOn(Debug, 'log').mockImplementation(() => undefined);
+      try {
+        expect(manager.isPathReadable('notes/today.md')).toBe(true);
+        expect(manager.isPathReadable('private/diary.md')).toBe(false);
+        expect(debugSpy).not.toHaveBeenCalled();
+      } finally {
+        debugSpy.mockRestore();
       }
     });
   });

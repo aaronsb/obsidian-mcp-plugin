@@ -8,8 +8,8 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { EventEmitter } from 'events';
 import { Debug } from './debug';
-import { ActiveFileMetadata, ObsidianAPI } from './obsidian-api';
-import { SecureObsidianAPI } from '../security/secure-obsidian-api';
+import { ObsidianAPI } from './obsidian-api';
+import { ActiveFileMetadata, SecureObsidianAPI } from '../security/secure-obsidian-api';
 import { SecurityError } from '../security/path-validator';
 import { createSemanticTools } from '../tools/semantic-tools';
 import { DataviewTool, isDataviewToolAvailable } from '../tools/dataview-tool';
