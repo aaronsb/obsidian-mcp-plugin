@@ -159,6 +159,17 @@ export class SecurePathValidator {
 	}
 
 	/**
+	 * Lexical-only variant of `isInsideDir` (no filesystem `realpathSync` calls).
+	 * Used for bulk vault enumerations such as file counts where calling
+	 * `realpathSync` per file across large vaults would block the UI thread.
+	 */
+	isLexicallyInsideDir(userPath: string, dirRel: string): boolean {
+		const dir = path.resolve(this.baseDir, normalizePath(dirRel));
+		const candidate = path.resolve(this.baseDir, normalizePath(userPath));
+		return this.segmentsStartWith(candidate, dir);
+	}
+
+	/**
 	 * True when `userPath` names the vault-relative directory `dirRel` or
 	 * anything under it.
 	 *

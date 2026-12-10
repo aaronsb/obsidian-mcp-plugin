@@ -62,6 +62,19 @@ const DIALOG_SELECTOR = '.modal-container, .prompt';
 /** How long to wait after dispatch before looking for a new dialog. */
 const COMMAND_SETTLE_MS = 100;
 
+export interface ActiveFileMetadata {
+  name: string;
+  path: string;
+  basename: string;
+  extension: string;
+}
+
+export interface VaultFileCounts {
+  total: number;
+  markdown: number;
+  attachments: number;
+}
+
 /** Structured patch parameters for vault file operations */
 export interface PatchParams {
   targetType?: string;
@@ -201,6 +214,33 @@ export class ObsidianAPI {
       content,
       tags,
       frontmatter
+    };
+  }
+
+  getActiveFileMetadata(): Promise<ActiveFileMetadata | null> {
+    const activeFile = this.app.workspace.getActiveFile();
+    if (!activeFile) {
+      return Promise.resolve(null);
+    }
+
+    return Promise.resolve({
+      name: activeFile.name,
+      path: activeFile.path,
+      basename: activeFile.basename,
+      extension: activeFile.extension
+    });
+  }
+
+  getVaultFileCounts(): VaultFileCounts {
+    const allFiles = this.app.vault.getFiles();
+    const visibleFiles = this.ignoreManager
+      ? allFiles.filter(file => !this.ignoreManager!.isExcluded(file.path))
+      : allFiles;
+    const markdown = visibleFiles.filter(file => file.extension?.toLowerCase() === 'md').length;
+    return {
+      total: visibleFiles.length,
+      markdown,
+      attachments: visibleFiles.length - markdown
     };
   }
 

@@ -300,6 +300,36 @@ export class VaultSecurityManager {
 	}
 
 	/**
+	 * Fast, pure in-memory check for whether a vault file path is visible to
+	 * READ enumerations (such as `obsidian://vault-info` file counts).
+	 *
+	 * Applies the same read-visibility policy as `validateOperation` — READ
+	 * permission, config directory protection, `.mcpignore` / `blockedPaths`,
+	 * and (when path validation is enabled) `allowedPaths` and `sandboxMode` —
+	 * without per-file filesystem `realpathSync` calls or audit-log writes.
+	 */
+	isPathReadable(filePath: string): boolean {
+		if (!this.isOperationAllowed(OperationType.READ)) {
+			return false;
+		}
+		if (this.validator.isLexicallyInsideDir(filePath, this.configDir)) {
+			return false;
+		}
+		if (this.isPathBlocked(filePath)) {
+			return false;
+		}
+		if (this.settings.pathValidation !== 'disabled') {
+			if (!this.isPathAllowed(filePath)) {
+				return false;
+			}
+			if (this.settings.sandboxMode && !filePath.startsWith(this.settings.sandboxMode)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Refuses any operation whose path or target is in Obsidian's config
 	 * directory. It holds every plugin's settings, this plugin's included: an
 	 * agent that could write `<configDir>/plugins/<id>/data.json` could switch on

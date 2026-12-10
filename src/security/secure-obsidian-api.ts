@@ -1,5 +1,5 @@
-import { App } from 'obsidian';
-import { ObsidianAPI, PatchParams } from '../utils/obsidian-api';
+import { App, TFile } from 'obsidian';
+import { ActiveFileMetadata, ObsidianAPI, PatchParams, VaultFileCounts } from '../utils/obsidian-api';
 import {
 	VaultSecurityManager,
 	OperationType,
@@ -113,6 +113,42 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	}
 
 	/**
+	 * Active file metadata (name, path, basename, extension) for resources such
+	 * as `obsidian://vault-info`. Applies the same READ path validation as
+	 * `getActiveFile()` without reading file contents from disk, and returns
+	 * metadata from the validated file instance directly.
+	 */
+	async getActiveFileMetadata(): Promise<ActiveFileMetadata | null> {
+		const activeFile = await this.validateActiveFile(OperationType.READ, 'getActiveFileMetadata');
+		if (!activeFile) {
+			return null;
+		}
+		return {
+			name: activeFile.name,
+			path: activeFile.path,
+			basename: activeFile.basename,
+			extension: activeFile.extension
+		};
+	}
+
+	/**
+	 * Vault file counts for `obsidian://vault-info`, excluding `.mcpignore`d
+	 * paths, `blockedPaths`, the config directory, and paths outside any
+	 * configured allowlist/sandbox so counts match what the client can read.
+	 */
+	getVaultFileCounts(): VaultFileCounts {
+		const visibleFiles = this.getApp().vault
+			.getFiles()
+			.filter(file => this.security.isPathReadable(file.path));
+		const markdown = visibleFiles.filter(file => file.extension?.toLowerCase() === 'md').length;
+		return {
+			total: visibleFiles.length,
+			markdown,
+			attachments: visibleFiles.length - markdown
+		};
+	}
+
+	/**
 	 * Validate the file open in the editor as `type` on its path.
 	 *
 	 * An active-file operation takes no path argument, but it acts on a real
@@ -127,8 +163,9 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	 * active by then, the call is refused rather than letting the check apply
 	 * to one file and the operation to another.
 	 */
-	private async validateActiveFile(type: OperationType, method: string, context: Record<string, unknown> = {}): Promise<void> {
-		const before = this.getApp().workspace?.getActiveFile?.()?.path;
+	private async validateActiveFile(type: OperationType, method: string, context: Record<string, unknown> = {}): Promise<TFile | null> {
+		const activeFile = this.getApp().workspace?.getActiveFile?.() ?? null;
+		const before = activeFile?.path;
 		await this.security.validateOperation({
 			type,
 			...(before !== undefined ? { path: before } : {}),
@@ -141,6 +178,7 @@ export class SecureObsidianAPI extends ObsidianAPI {
 				'ACTIVE_FILE_CHANGED'
 			);
 		}
+		return activeFile;
 	}
 
 	// Note: searchSimple doesn't exist in base ObsidianAPI
