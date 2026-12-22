@@ -332,7 +332,7 @@ export class VaultSecurityManager {
 			if (!this.isPathAllowed(normalizedPath)) {
 				return false;
 			}
-			if (this.settings.sandboxMode && !this.validator.isLexicallyInsideDir(normalizedPath, this.settings.sandboxMode)) {
+			if (this.settings.sandboxMode && !this.isInSandbox(normalizedPath, this.settings.sandboxMode)) {
 				return false;
 			}
 		}
@@ -487,19 +487,29 @@ export class VaultSecurityManager {
 	}
 
 	/**
+	 * True when a validated vault path is the sandbox folder or under it.
+	 * Compares whole segments, so `sandbox` does not admit `sandbox-secret/`,
+	 * and keeps case, since this check grants access.
+	 */
+	private isInSandbox(vaultPath: string, sandbox: string): boolean {
+		const dir = sandbox.replace(/\\/g, '/').replace(/^(?:\.?\/)+|\/+$/g, '');
+		return dir === '' || vaultPath === dir || vaultPath.startsWith(`${dir}/`);
+	}
+
+	/**
 	 * Validates that operations stay within sandbox
 	 */
 	private validateSandboxPath(operation: ValidatedOperation): void {
 		const sandbox = this.settings.sandboxMode!;
 		
-		if (operation.path && !operation.path.startsWith(sandbox)) {
+		if (operation.path && !this.isInSandbox(operation.path, sandbox)) {
 			throw new SecurityError(
 				`Path must be within sandbox: ${sandbox}`,
 				'SANDBOX_VIOLATION'
 			);
 		}
 
-		if (operation.targetPath && !operation.targetPath.startsWith(sandbox)) {
+		if (operation.targetPath && !this.isInSandbox(operation.targetPath, sandbox)) {
 			throw new SecurityError(
 				`Target path must be within sandbox: ${sandbox}`,
 				'SANDBOX_VIOLATION'

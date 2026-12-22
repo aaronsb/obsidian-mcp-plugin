@@ -571,6 +571,21 @@ describe('obsidian://vault-info path checks (#362)', () => {
       }
     });
 
+    it.each(['sandbox-secret/diary.md', 'Sandbox/diary.md'])('omits an active file outside the sandbox: %s', async active => {
+      const { readVaultInfo, cleanup } = await setup({
+        active,
+        files: [active],
+        security: { ...PERMISSIVE, sandboxMode: 'sandbox' },
+      });
+      try {
+        const { data } = await readVaultInfo();
+        expect(data.activeFile).toBeNull();
+        expect(data.files.total).toBe(0);
+      } finally {
+        await cleanup();
+      }
+    });
+
     it('enforces allowedPaths in file counts', async () => {
       const { readVaultInfo, cleanup } = await setup({
         active: 'notes/today.md',
