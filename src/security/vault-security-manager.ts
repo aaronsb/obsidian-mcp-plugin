@@ -300,6 +300,46 @@ export class VaultSecurityManager {
 	}
 
 	/**
+	 * Fast, pure in-memory check for whether a vault file path is visible to
+	 * READ enumerations (such as `obsidian://vault-info` file counts).
+	 *
+	 * Matches `validateOperation`'s READ visibility policy without per-file
+	 * filesystem `realpathSync` calls or audit-log writes:
+	 * - Always enforces `permissions.read`, non-empty/no-null-byte input, and
+	 *   config-directory protection (even when `pathValidation === 'disabled'`).
+	 * - When `pathValidation !== 'disabled'`, lexically validates and normalizes
+	 *   the path, then enforces `.mcpignore`, `blockedPaths`, `allowedPaths`,
+	 *   and `sandboxMode`.
+	 */
+	isPathReadable(filePath: string): boolean {
+		if (!this.isOperationAllowed(OperationType.READ)) {
+			return false;
+		}
+		if (!filePath || typeof filePath !== 'string' || filePath.trim().length === 0 || filePath.includes('\0')) {
+			return false;
+		}
+		if (this.validator.isLexicallyInsideDir(filePath, this.configDir)) {
+			return false;
+		}
+		if (this.settings.pathValidation !== 'disabled') {
+			const normalizedPath = this.validator.validatePathLexical(filePath);
+			if (!normalizedPath) {
+				return false;
+			}
+			if (this.isPathBlocked(normalizedPath, true)) {
+				return false;
+			}
+			if (!this.isPathAllowed(normalizedPath)) {
+				return false;
+			}
+			if (this.settings.sandboxMode && !this.isInSandbox(normalizedPath, this.settings.sandboxMode)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Refuses any operation whose path or target is in Obsidian's config
 	 * directory. It holds every plugin's settings, this plugin's included: an
 	 * agent that could write `<configDir>/plugins/<id>/data.json` could switch on
@@ -360,37 +400,53 @@ export class VaultSecurityManager {
 	/**
 	 * Checks if a path is in the blocked list
 	 */
-	private isPathBlocked(path: string): boolean {
-		Debug.log(`🔍 Checking if path is blocked: "${path}"`);
+	private isPathBlocked(path: string, quiet = false): boolean {
+		if (!quiet) {
+			Debug.log(`🔍 Checking if path is blocked: "${path}"`);
+		}
 		
 		// Always block access to .mcpignore file itself for security
 		if (path === '.mcpignore' || path === '/.mcpignore') {
-			Debug.log(`Path blocked - .mcpignore file is protected: ${path}`);
+			if (!quiet) {
+				Debug.log(`Path blocked - .mcpignore file is protected: ${path}`);
+			}
 			return true;
 		}
 
 		// Check .mcpignore patterns if available
-		Debug.log(`🔍 .mcpignore check - ignoreManager: ${!!this.ignoreManager}, enabled: ${this.ignoreManager?.getEnabled()}`);
+		if (!quiet) {
+			Debug.log(`🔍 .mcpignore check - ignoreManager: ${!!this.ignoreManager}, enabled: ${this.ignoreManager?.getEnabled()}`);
+		}
 		if (this.ignoreManager && this.ignoreManager.getEnabled()) {
 			const isExcluded = this.ignoreManager.isExcluded(path);
-			Debug.log(`🔍 .mcpignore exclusion check for "${path}": ${isExcluded}`);
+			if (!quiet) {
+				Debug.log(`🔍 .mcpignore exclusion check for "${path}": ${isExcluded}`);
+			}
 			if (isExcluded) {
-				Debug.log(`Path blocked by .mcpignore: ${path}`);
+				if (!quiet) {
+					Debug.log(`Path blocked by .mcpignore: ${path}`);
+				}
 				return true;
 			}
 		}
 
 		// Then check blockedPaths setting
-		Debug.log(`🔍 blockedPaths check - array: ${JSON.stringify(this.settings.blockedPaths)}`);
+		if (!quiet) {
+			Debug.log(`🔍 blockedPaths check - array: ${JSON.stringify(this.settings.blockedPaths)}`);
+		}
 		if (!this.settings.blockedPaths || this.settings.blockedPaths.length === 0) {
-			Debug.log(`🔍 No blockedPaths configured, path "${path}" is not blocked`);
+			if (!quiet) {
+				Debug.log(`🔍 No blockedPaths configured, path "${path}" is not blocked`);
+			}
 			return false;
 		}
 
 		const isBlockedBySettings = this.settings.blockedPaths.some(pattern => 
 			this.matchesPattern(path, pattern)
 		);
-		Debug.log(`🔍 blockedPaths pattern match result for "${path}": ${isBlockedBySettings}`);
+		if (!quiet) {
+			Debug.log(`🔍 blockedPaths pattern match result for "${path}": ${isBlockedBySettings}`);
+		}
 		
 		return isBlockedBySettings;
 	}
@@ -431,19 +487,29 @@ export class VaultSecurityManager {
 	}
 
 	/**
+	 * True when a validated vault path is the sandbox folder or under it.
+	 * Compares whole segments, so `sandbox` does not admit `sandbox-secret/`,
+	 * and keeps case, since this check grants access.
+	 */
+	private isInSandbox(vaultPath: string, sandbox: string): boolean {
+		const dir = sandbox.replace(/\\/g, '/').replace(/^(?:\.?\/)+|\/+$/g, '');
+		return dir === '' || vaultPath === dir || vaultPath.startsWith(`${dir}/`);
+	}
+
+	/**
 	 * Validates that operations stay within sandbox
 	 */
 	private validateSandboxPath(operation: ValidatedOperation): void {
 		const sandbox = this.settings.sandboxMode!;
 		
-		if (operation.path && !operation.path.startsWith(sandbox)) {
+		if (operation.path && !this.isInSandbox(operation.path, sandbox)) {
 			throw new SecurityError(
 				`Path must be within sandbox: ${sandbox}`,
 				'SANDBOX_VIOLATION'
 			);
 		}
 
-		if (operation.targetPath && !operation.targetPath.startsWith(sandbox)) {
+		if (operation.targetPath && !this.isInSandbox(operation.targetPath, sandbox)) {
 			throw new SecurityError(
 				`Target path must be within sandbox: ${sandbox}`,
 				'SANDBOX_VIOLATION'
