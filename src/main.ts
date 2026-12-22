@@ -1732,7 +1732,7 @@ class MCPSettingTab extends PluginSettingTab {
 		
 		new Setting(info).setName("").setHeading();
 		const resourcesList = info.createEl('ul');
-		resourcesList.createEl('li', {text: '📊 Obsidian://vault-info - real-time vault metadata'});
+		resourcesList.createEl('li', {text: '📊 Vault info (obsidian://vault-info) - real-time vault metadata'});
 		resourcesList.createEl('li', {text: '🔄 Session info (obsidian://session-info) - active MCP sessions and statistics'});
 		
 		// Get correct protocol and port based on HTTPS setting

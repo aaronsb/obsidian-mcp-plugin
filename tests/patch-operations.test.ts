@@ -155,6 +155,14 @@ New content in subsection.
       expect(mockVault.modify).toHaveBeenCalledWith(mockFile, expected);
     });
 
+    it('does not double the gap when the content itself ends in a newline', async () => {
+      mockVault.read.mockResolvedValue('## Section A\nbody\n\n## Section B');
+
+      await append('new\n');
+
+      expect(mockVault.modify).toHaveBeenCalledWith(mockFile, '## Section A\nbody\n\nnew\n\n## Section B');
+    });
+
     // List continuity from PR #44 keeps its behaviour.
     it('appends a list item straight after a list that ends the section', async () => {
       mockVault.read.mockResolvedValue('## Section A\n- one\n## Section B');

@@ -730,7 +730,9 @@ export class ObsidianAPI {
           // Default: one blank line after the last content line. Trailing blank
           // lines stay after the appended content, so the section's existing gap
           // is reused rather than doubled (#355).
-          lines.splice(lastNonEmptyIndex + 1, 0, '', patchContent);
+          // The content's own final newline is dropped when a gap follows.
+          const hasGapAfter = lastNonEmptyIndex + 1 < endLineIndex;
+          lines.splice(lastNonEmptyIndex + 1, 0, '', hasGapAfter ? patchContent.replace(/\r?\n$/, '') : patchContent);
         }
         break;
       }
