@@ -107,7 +107,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 			// Add command
 			this.addCommand({
 				id: 'restart-mcp-server',
-				name: 'Restart mcp server',
+				name: 'Restart MCP server',
 				callback: async () => {
 					Debug.log('🔄 MCP Server restart requested');
 					await this.stopMCPServer();
@@ -250,7 +250,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 		}
 
 		if (!this.settings.httpEnabled && !this.settings.httpsEnabled) {
-			item.setText('Mcp: disabled');
+			item.setText('MCP: disabled');
 			item.addClass('mcp-statusbar-disabled');
 		} else if (this.mcpServer?.isServerRunning()) {
 			const vaultName = this.app.vault.getName();
@@ -260,7 +260,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 			item.setText(`MCP: ${vaultName} (${protocols.join(', ')})`);
 			item.addClass('mcp-statusbar-running');
 		} else {
-			item.setText('Mcp: error');
+			item.setText('MCP: error');
 			item.addClass('mcp-statusbar-error');
 		}
 	}
@@ -307,7 +307,6 @@ export default class ObsidianMCPPlugin extends Plugin {
 			}
 
 			// Try to create a temporary server to test port availability
-			// eslint-disable-next-line @typescript-eslint/no-require-imports -- Dynamic require needed for Node.js http module in Obsidian desktop environment
 			const http = require('http') as typeof import('http');
 			const testServer = http.createServer();
 			return new Promise((resolve) => {
@@ -1263,7 +1262,7 @@ class MCPSettingTab extends PluginSettingTab {
 		if (verdict.class === 'jail') {
 			badgeEl.createEl('br');
 			badgeEl.createSpan({
-				text: 'Reconfigure: switch the bind address below to Loopback, or enable HTTPS.',
+				text: 'Reconfigure: switch the bind address below to loopback, or enable HTTPS.',
 				cls: 'mcp-network-badge-hint'
 			});
 		}
@@ -1342,7 +1341,7 @@ class MCPSettingTab extends PluginSettingTab {
 
 						// Hide apply button
 						button.buttonEl.classList.add('mcp-hidden');
-						setting.setDesc('Port for HTTP mcp server (default: 3001)');
+						setting.setDesc('Port for HTTP MCP server (default: 3001)');
 					}
 				});
 
@@ -1383,7 +1382,7 @@ class MCPSettingTab extends PluginSettingTab {
 						async () => {
 							this.plugin.settings.apiKey = this.plugin.generateApiKey();
 							await this.plugin.saveSettings();
-							new Notice('API key regenerated. Update your mcp clients with the new key.');
+							new Notice('API key regenerated. Update your MCP clients with the new key.');
 							this.update();
 						}
 					).open();
@@ -1530,13 +1529,11 @@ class MCPSettingTab extends PluginSettingTab {
 					try {
 						const adapter = this.app.vault.adapter;
 						const basePath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '';
-						// eslint-disable-next-line @typescript-eslint/no-require-imports -- Dynamic require needed for Node.js path module in Obsidian desktop environment
 						const nodePath = require('path') as typeof import('path');
 						const fullPath = nodePath.join(basePath, stats.filePath);
 						Debug.log(`Opening file at: ${fullPath}`);
 
 						// Try to access electron shell
-						// eslint-disable-next-line @typescript-eslint/no-require-imports -- Dynamic require needed for Electron shell API in Obsidian desktop environment
 						const electron = require('electron') as { shell?: { openPath: (path: string) => Promise<string> } };
 						if (electron?.shell) {
 							const result = await electron.shell.openPath(fullPath);
@@ -1576,12 +1573,10 @@ class MCPSettingTab extends PluginSettingTab {
 					try {
 						const adapter = this.app.vault.adapter;
 						const basePath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '';
-						// eslint-disable-next-line @typescript-eslint/no-require-imports -- Dynamic require needed for Node.js path module in Obsidian desktop environment
 						const nodePath = require('path') as typeof import('path');
 						const fullPath = nodePath.join(basePath, stats.filePath);
 						Debug.log(`Showing file in explorer: ${fullPath}`);
 
-						// eslint-disable-next-line @typescript-eslint/no-require-imports -- Dynamic require needed for Electron shell API in Obsidian desktop environment
 						const electron = require('electron') as { shell?: { showItemInFolder: (path: string) => void } };
 						if (electron?.shell) {
 							electron.shell.showItemInFolder(fullPath);
@@ -1681,7 +1676,7 @@ class MCPSettingTab extends PluginSettingTab {
 		// Show warning if auth is disabled
 		if (this.plugin.settings.dangerouslyDisableAuth) {
 			info.createDiv({
-				text: '⚠️ warning: authentication is disabled. Your vault is accessible without credentials!',
+				text: '⚠️ Warning: authentication is disabled. Your vault is accessible without credentials!',
 				cls: 'mcp-warning-box'
 			});
 		}
@@ -1715,7 +1710,7 @@ class MCPSettingTab extends PluginSettingTab {
 			});
 			if (isDisabled) {
 				li.addClass('mcp-tool-disabled');
-				li.createSpan({ text: ' (hidden)', cls: 'mcp-tool-count' });
+				li.createSpan({ text: ' (Hidden)', cls: 'mcp-tool-count' });
 			} else if (enabledActions.length < actions.length) {
 				li.createSpan({ text: ` (${enabledActions.length}/${actions.length} actions)`, cls: 'mcp-tool-count' });
 			}
@@ -1738,7 +1733,7 @@ class MCPSettingTab extends PluginSettingTab {
 		new Setting(info).setName("").setHeading();
 		const resourcesList = info.createEl('ul');
 		resourcesList.createEl('li', {text: '📊 Obsidian://vault-info - real-time vault metadata'});
-		resourcesList.createEl('li', {text: '🔄 Obsidian://session-info - active mcp sessions and statistics'});
+		resourcesList.createEl('li', {text: '🔄 Session info (obsidian://session-info) - active MCP sessions and statistics'});
 		
 		// Get correct protocol and port based on HTTPS setting
 		const protocol = this.plugin.settings.httpsEnabled ? 'https' : 'http';
@@ -1787,13 +1782,13 @@ class MCPSettingTab extends PluginSettingTab {
 		// setups) and the maker-script pointer for custom-named bundles.
 		const advanced = info.createEl('details', { cls: 'mcp-advanced-details' });
 		advanced.createEl('summary', {
-			text: 'Advanced — other mcp clients, multi-vault, custom bundles',
+			text: 'Advanced — other MCP clients, multi-vault, custom bundles',
 			cls: 'mcp-advanced-summary',
 		});
 
-		new Setting(advanced).setName("Other mcp clients (JSON config)").setHeading();
+		new Setting(advanced).setName("Other MCP clients (JSON config)").setHeading();
 		advanced.createEl('p', {
-			text: 'For cline, continue, custom integrations, or multi-vault setups — add this to the client\'s mcp config file. One entry per vault if you run several Obsidian instances on different ports:'
+			text: 'For cline, continue, custom integrations, or multi-vault setups — add this to the client\'s MCP config file. One entry per vault if you run several Obsidian instances on different ports:'
 		});
 
 		const configExample = advanced.createDiv('desktop-config-example');
@@ -1919,16 +1914,16 @@ class MCPSettingTab extends PluginSettingTab {
 		
 		switch (status) {
 			case 'available':
-				setting.setDesc("Port for HTTP mcp server (default: 3001) ✅ available");
+				setting.setDesc("Port for HTTP MCP server (default: 3001) ✅ available");
 				break;
 			case 'this-server':
-				setting.setDesc("Port for HTTP mcp server (default: 3001) 🟢 this server");
+				setting.setDesc("Port for HTTP MCP server (default: 3001) 🟢 this server");
 				break;
 			case 'in-use':
 				setting.setDesc(`Port for HTTP MCP server (default: 3001) ⚠️ Port ${port} in use`);
 				break;
 			default:
-				setting.setDesc('Port for HTTP mcp server (default: 3001)');
+				setting.setDesc('Port for HTTP MCP server (default: 3001)');
 		}
 	}
 
@@ -1955,7 +1950,7 @@ class MCPSettingTab extends PluginSettingTab {
 				setting.setDesc(`Port for HTTP MCP server (default: 3001) - Click Apply to change to ${pendingPort}`);
 			} else {
 				button.buttonEl.classList.add('mcp-hidden');
-				setting.setDesc('Port for HTTP mcp server (default: 3001)');
+				setting.setDesc('Port for HTTP MCP server (default: 3001)');
 			}
 		}
 	}
@@ -1988,8 +1983,8 @@ class MCPSettingTab extends PluginSettingTab {
 		// Update Claude Code connection section with proper auth handling.
 		// Rebuild via the shared renderer so the live view matches the initial
 		// render exactly (including the JSON-config + warning auth path).
-		const protocolSection = activeDocument.querySelector('.protocol-command-example');
-		if (protocolSection instanceof HTMLElement && info) {
+		const protocolSection = activeDocument.querySelector<HTMLElement>('.protocol-command-example');
+		if (protocolSection && info) {
 			// Get correct protocol and port based on HTTPS setting
 			const protocol = this.plugin.settings.httpsEnabled ? 'https' : 'http';
 			const port = this.plugin.settings.httpsEnabled ? this.plugin.settings.httpsPort : info.httpPort;

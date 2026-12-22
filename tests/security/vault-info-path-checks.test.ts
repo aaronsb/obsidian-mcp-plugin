@@ -21,6 +21,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { inspect } from 'util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { App, TFile } from 'obsidian';
@@ -133,8 +134,8 @@ async function setup(opts: SetupOptions = {}) {
     ignoreManager,
   };
 
-  const api = new SecureObsidianAPI(app, undefined, plugin as never, opts.security ?? PERMISSIVE);
-  const pool = new MCPServerPool(api, 8, plugin as never);
+  const api = new SecureObsidianAPI(app, undefined, plugin, opts.security ?? PERMISSIVE);
+  const pool = new MCPServerPool(api, 8, plugin);
 
   const mcpServer = pool.getOrCreateServer('vault-info-session');
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -169,7 +170,7 @@ async function setup(opts: SetupOptions = {}) {
 
 const codeOf = async (p: Promise<unknown>) => {
   const e = await p.then(() => null, (err: unknown) => err);
-  return e instanceof SecurityError ? e.code : e === null ? 'resolved' : `not a SecurityError: ${String(e)}`;
+  return e instanceof SecurityError ? e.code : e === null ? 'resolved' : `not a SecurityError: ${inspect(e)}`;
 };
 
 describe('obsidian://vault-info path checks (#362)', () => {
@@ -392,7 +393,7 @@ describe('obsidian://vault-info path checks (#362)', () => {
           getActiveFile: () => mutableFile,
         },
       } as unknown as App;
-      const api = new SecureObsidianAPI(app, undefined, { settings: { readOnlyMode: false } } as never, PERMISSIVE);
+      const api = new SecureObsidianAPI(app, undefined, { settings: { readOnlyMode: false } }, PERMISSIVE);
 
       // Mutate TFile.path in place during the microtask yield inside validateOperation.
       const validateSpy = jest.spyOn(
