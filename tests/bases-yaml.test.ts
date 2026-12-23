@@ -1,58 +1,40 @@
 /**
- * Differential migration tests for #174: js-yaml → `yaml`.
+ * The YAML bridge must keep reading `.base` files and frontmatter the way
+ * js-yaml did before the move to `yaml` (#174).
  *
- * `js-yaml` is still resolvable transitively (devDeps), so it serves as the
- * behavioural oracle: the new bridge must parse/serialize identically, with
- * exactly one documented, proven-safe exception (date coercion).
+ * fixtures/base-corpus.expected.json holds what js-yaml 4.3.2 returned for each
+ * document in the corpus, saved when the package was dropped. A document added
+ * to the corpus needs its expected value written by hand.
  */
-// js-yaml is kept only as the test oracle (a devDependency without @types since #174).
-const jsyaml: { load(s: string): unknown } = require('js-yaml');
-
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { parseYaml, stringifyBaseConfig } from '../src/utils/yaml-bridge';
 import { BASE_DOCS, FRONTMATTER_DOCS } from './fixtures/base-corpus';
 
-describe('yaml-bridge parse — differential vs js-yaml oracle (#174)', () => {
-  for (const { name, yaml } of BASE_DOCS) {
-    it(`parses identically to js-yaml: ${name}`, () => {
-      expect(parseYaml(yaml)).toEqual(jsyaml.load(yaml));
-    });
-  }
+const EXPECTED = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'fixtures/base-corpus.expected.json'), 'utf8'),
+) as Record<string, unknown>;
 
-  it('parses mixed scalars/quotes identically to js-yaml', () => {
-    const { yaml } = FRONTMATTER_DOCS[0];
-    expect(parseYaml(yaml)).toEqual(jsyaml.load(yaml));
+describe('yaml-bridge parse', () => {
+  it.each([...BASE_DOCS, FRONTMATTER_DOCS[0]])('reads as js-yaml did: $name', ({ name, yaml }) => {
+    expect(Object.keys(EXPECTED)).toContain(name);
+    expect(parseYaml(yaml)).toEqual(EXPECTED[name]);
   });
 
-  it('empty document: yaml→null vs js-yaml→undefined (real divergence, neutralized downstream)', () => {
-    // Concrete values, not toBeFalsy — this is a genuine divergence.
-    expect(parseYaml('')).toBeNull(); // `yaml`
-    expect(jsyaml.load('')).toBeUndefined(); // js-yaml
-    // Safe: parseFrontmatter's guard is `typeof p === 'object' && p !== null`,
-    // so both null and undefined fall through to `{}` identically. An empty
-    // `.base` is invalid under either lib (no `views`) — same failure mode.
+  it('reads an empty document as null, which callers treat as no data', () => {
+    // js-yaml gave undefined. parseFrontmatter turns both into {}, and an empty
+    // .base file is invalid either way because it has no views.
+    expect(parseYaml('')).toBeNull();
   });
 
-  it('date coercion: yaml keeps strings where js-yaml made Dates, and new Date() reconciles (downstream-safe)', () => {
-    const { yaml } = FRONTMATTER_DOCS[1];
-    const fromBridge = parseYaml(yaml) as { due: unknown; created: unknown };
-    const fromJsYaml = jsyaml.load(yaml) as { due: unknown; created: unknown };
-
-    // js-yaml's default schema produced Date objects:
-    expect(fromJsYaml.due).toBeInstanceOf(Date);
-    // the bridge (yaml core schema) keeps the original string:
-    expect(typeof fromBridge.due).toBe('string');
-
-    // Safe because (1) Obsidian's metadata cache is the primary frontmatter
-    // source — this parser is only a fallback; (2) when it does run,
-    // expression-evaluator.ts auto-coerces date-like keys via
-    // `new Date(value)`; (3) .base docs carry no date scalars. The
-    // representations reconcile to the same instant either way.
-    expect(new Date(fromBridge.due as string).getTime()).toBe(
-      (fromJsYaml.due as Date).getTime(),
-    );
-    expect(new Date(fromBridge.created as string).getTime()).toBe(
-      (fromJsYaml.created as Date).getTime(),
-    );
+  it('keeps dates as strings that new Date() reads correctly', () => {
+    // js-yaml gave Date objects. Obsidian's metadata cache is the main source of
+    // frontmatter, expression-evaluator.ts converts date-like keys itself, and
+    // .base files hold no dates.
+    const { due, created } = parseYaml(FRONTMATTER_DOCS[1].yaml) as { due: string; created: string };
+    expect(due).toBe('2026-05-16');
+    expect(new Date(due).toISOString()).toBe('2026-05-16T00:00:00.000Z');
+    expect(new Date(created).toISOString()).toBe('2026-01-02T10:30:00.000Z');
   });
 });
 
@@ -61,19 +43,14 @@ describe('yaml-bridge — known, accepted divergences from js-yaml (#174)', () =
   // frontmatter in practice. Asserting them documents the boundary so a
   // future change into this territory is a deliberate, tested decision.
 
-  it('merge keys: js-yaml resolves `<<: *anchor`, yaml keeps it literal', () => {
+  it('keeps a merge key as written, where js-yaml resolved it', () => {
     const doc = ['base: &b', '  a: 1', 'derived:', '  <<: *b', '  c: 2'].join('\n');
-    const js = jsyaml.load(doc) as { derived: Record<string, unknown> };
-    const br = parseYaml(doc) as { derived: Record<string, unknown> };
-    expect(js.derived).toEqual({ a: 1, c: 2 }); // merge resolved
-    expect(br.derived).toEqual({ '<<': { a: 1 }, c: 2 }); // kept literal
-    // Acceptable: `.base`/frontmatter never use merge keys.
+    const { derived } = parseYaml(doc) as { derived: unknown };
+    expect(derived).toEqual({ '<<': { a: 1 }, c: 2 });
   });
 
-  it('input anchors/aliases still resolve structurally in both libs', () => {
-    const doc = ['x: &v hello', 'y: *v'].join('\n');
-    expect(parseYaml(doc)).toEqual({ x: 'hello', y: 'hello' });
-    expect(jsyaml.load(doc)).toEqual({ x: 'hello', y: 'hello' });
+  it('resolves anchors and aliases', () => {
+    expect(parseYaml(['x: &v hello', 'y: *v'].join('\n'))).toEqual({ x: 'hello', y: 'hello' });
   });
 });
 
