@@ -4,10 +4,12 @@ date: 2026-05-16
 deciders:
   - aaronsb
   - claude
-related: []
+related: [ADR-301]
 ---
 
 # ADR-300: Single-branch release strategy with prerelease/promote
+
+> **Note, 2026-12-23:** ADR-301 changes where the version bump lives. It stays on a short-lived `release/X.Y.Z` branch until promotion, so the first point under Positive below no longer holds for unpromoted versions. The decision to keep one `main` branch with prerelease and promote stands.
 
 ## Context
 

@@ -48,3 +48,4 @@ _Build, release, versioning, community plugin submission_
 | ADR | Title | Status |
 |-----|-------|--------|
 | [ADR-300](./delivery/ADR-300-single-branch-release-strategy-with-prerelease-promote.md) | Single-branch release strategy with prerelease/promote | Accepted |
+| [ADR-301](./delivery/ADR-301-hold-the-version-on-main-at-the-stable-release-until-promotion.md) | Hold the version on main at the stable release until promotion | Proposed |

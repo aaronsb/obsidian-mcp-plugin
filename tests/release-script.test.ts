@@ -1,0 +1,203 @@
+/**
+ * scripts/release.mjs keeps an unpromoted version off main, because Obsidian
+ * delists the plugin when manifest.json on main is not the stable release.
+ *
+ * These tests run the real script against a throwaway repository with a bare
+ * origin. `gh` is a stand-in on PATH that logs each call together with the
+ * version on origin/main at that moment, which is what pins the ordering.
+ *
+ * References:
+ * - ADR-301: why the version on main waits for promotion.
+ */
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+const ROOT = path.resolve(__dirname, '..');
+
+let tmp: string;
+let repo: string;
+let origin: string;
+let env: NodeJS.ProcessEnv;
+
+function git(args: string[], cwd = repo): string {
+  const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+function release(...args: string[]) {
+  return spawnSync('node', [path.join(ROOT, 'scripts/release.mjs'), ...args], { cwd: repo, env, encoding: 'utf8' });
+}
+
+const jsonAt = (ref: string, file: string) => JSON.parse(git(['show', `${ref}:${file}`], origin));
+const ghCalls = () => fs.readFileSync(path.join(tmp, 'gh.log'), 'utf8').trim().split('\n').filter(Boolean);
+const branches = () => git(['branch', '--format=%(refname:short)'], origin).split('\n').sort();
+
+/** What release.yml does with a release branch: tag its head. */
+const workflowTags = (version: string) => git(['tag', version, `release/${version}`], origin);
+
+function commitOnMain(file: string, content: string) {
+  fs.writeFileSync(path.join(repo, file), content);
+  git(['add', file]);
+  git(['commit', '-q', '-m', `change ${file}`]);
+  git(['push', '-q', 'origin', 'main']);
+}
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'release-test-'));
+  repo = path.join(tmp, 'repo');
+  origin = path.join(tmp, 'origin.git');
+  const bin = path.join(tmp, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(tmp, 'gh.log'), '');
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    `#!/bin/sh\nv=$(git --git-dir='${origin}' show main:manifest.json | grep '"version"' | tr -dc '0-9.')\n` +
+      `echo "main=$v $*" >> '${tmp}/gh.log'\n`,
+    { mode: 0o755 },
+  );
+  env = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    RELEASE_NOTES: '',
+  };
+  fs.writeFileSync(
+    path.join(tmp, 'gitconfig'),
+    '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n',
+  );
+
+  fs.mkdirSync(path.join(repo, 'mcpb'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'src'));
+  const write = (file: string, data: unknown) =>
+    fs.writeFileSync(path.join(repo, file), JSON.stringify(data, null, 2) + '\n');
+  write('package.json', {
+    name: 'plugin', version: '1.0.0', description: 'd', scripts: { version: 'node sync-version.mjs && git add manifest.json' },
+  });
+  write('manifest.json', { id: 'plugin', version: '1.0.0', minAppVersion: '1.13.0', description: 'd' });
+  write('mcpb/manifest.json', { version: '1.0.0' });
+  write('versions.json', { '1.0.0': '1.13.0' });
+  fs.writeFileSync(path.join(repo, 'src/version.ts'), '');
+  fs.copyFileSync(path.join(ROOT, 'sync-version.mjs'), path.join(repo, 'sync-version.mjs'));
+
+  git(['init', '-q', '--bare', origin], tmp);
+  git(['init', '-q']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'start']);
+  git(['tag', '1.0.0']);
+  git(['remote', 'add', 'origin', origin]);
+  git(['push', '-q', 'origin', 'main', '--tags']);
+});
+
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('cut', () => {
+  test('puts the bump on a release branch and leaves main at the stable version', () => {
+    const before = git(['rev-parse', 'main'], origin);
+    const result = release('cut', 'patch');
+
+    expect(result.stderr).toBe('');
+    expect(git(['rev-parse', 'main'], origin)).toBe(before);
+    for (const file of ['package.json', 'manifest.json', 'mcpb/manifest.json']) {
+      expect(jsonAt('release/1.0.1', file).version).toBe('1.0.1');
+    }
+    expect(jsonAt('release/1.0.1', 'versions.json')).toEqual({ '1.0.0': '1.13.0', '1.0.1': '1.13.0' });
+    expect(ghCalls()).toEqual(['main=1.0.0 workflow run release.yml --ref release/1.0.1 --field release_notes=']);
+  });
+
+  test('counts up from an unpromoted prerelease, which main does not show', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    release('cut', 'patch');
+    expect(branches()).toEqual(['main', 'release/1.0.1', 'release/1.0.2']);
+  });
+
+  test('refuses to release a checkout that is not main', () => {
+    git(['commit', '-q', '--allow-empty', '-m', 'unpushed']);
+    const result = release('cut', 'patch');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Releases are cut from main');
+    expect(ghCalls()).toEqual([]);
+  });
+
+  test('leaves the checkout on its branch with no stray worktree', () => {
+    release('cut', 'minor');
+    expect(git(['branch', '--show-current'])).toBe('main');
+    expect(git(['worktree', 'list']).split('\n')).toHaveLength(1);
+  });
+});
+
+describe('promote', () => {
+  test('makes the release stable before main names its version', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    const result = release('promote', '1.0.1');
+
+    expect(result.stderr).toBe('');
+    expect(ghCalls()[1]).toBe('main=1.0.0 release edit 1.0.1 --prerelease=false --latest');
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
+    expect(jsonAt('main', 'versions.json')['1.0.1']).toBe('1.13.0');
+    expect(branches()).toEqual(['main']);
+  });
+
+  test('keeps work that landed on main after the cut', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    commitOnMain('feature.txt', 'later work');
+    release('promote', '1.0.1');
+    expect(git(['show', 'main:feature.txt'], origin)).toBe('later work');
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
+  });
+
+  test('takes the newest prerelease by default, skipping one that was never promoted', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    release('cut', 'patch');
+    workflowTags('1.0.2');
+    release('promote');
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.2');
+    expect(jsonAt('main', 'versions.json')).toEqual({ '1.0.0': '1.13.0', '1.0.2': '1.13.0' });
+  });
+
+  test('stops before users see the release when main conflicts with it', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    const manifest = jsonAt('main', 'manifest.json');
+    commitOnMain('manifest.json', JSON.stringify({ ...manifest, minAppVersion: '1.14.0' }, null, 2) + '\n');
+    const result = release('promote', '1.0.1');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('CONFLICT');
+    expect(ghCalls().filter((call) => call.includes('release edit'))).toEqual([]);
+    expect(git(['worktree', 'list']).split('\n')).toHaveLength(1);
+  });
+
+  test('says how to finish when main cannot be pushed, and a second run finishes', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    const hook = path.join(origin, 'hooks/pre-receive');
+    fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const blocked = release('promote', '1.0.1');
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).toContain('make promote TAG=1.0.1');
+
+    fs.rmSync(hook);
+    expect(release('promote', '1.0.1').status).toBe(0);
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
+  });
+
+  test('refuses a version older than the stable one', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    release('cut', 'patch');
+    workflowTags('1.0.2');
+    release('promote', '1.0.2');
+    const result = release('promote', '1.0.1');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('newer than 1.0.1');
+  });
+});

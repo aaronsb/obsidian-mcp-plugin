@@ -1,7 +1,5 @@
 .PHONY: help build dev test coverage coverage-map coverage-gate lint lint-fix check clean install \
-       release-patch release-minor release-major release publish promote sync-version mcpb scorecard set-description
-
-MIN_OBSIDIAN := 1.13.0
+       release-patch release-minor release-major release publish promote listing sync-version mcpb scorecard set-description
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -42,52 +40,27 @@ coverage-gate: ## Enforce the coverage floors in jest.config.js (exit 1 on backs
 check: build lint coverage-gate ## Run all quality gates (build + lint + tests + coverage floors)
 
 # --- Release ---
-# Full cycle: bump → sync → update versions.json → commit → push → trigger workflow
+# main always carries the stable version. release-* puts the bump on release/X.Y.Z
+# and builds a prerelease from it; promote makes it stable, then merges it to main.
 
-release-patch: ## Release patch (0.0.x) — check, bump, publish
-	$(MAKE) check
-	npm version patch --no-git-tag-version
-	$(MAKE) _update-versions-json
-	$(MAKE) _commit-and-publish
+release-patch: check ## Cut a patch prerelease (0.0.x) from main
+	@node scripts/release.mjs cut patch
 
-release-minor: ## Release minor (0.x.0) — check, bump, publish
-	$(MAKE) check
-	npm version minor --no-git-tag-version
-	$(MAKE) _update-versions-json
-	$(MAKE) _commit-and-publish
+release-minor: check ## Cut a minor prerelease (0.x.0) from main
+	@node scripts/release.mjs cut minor
 
-release-major: ## Release major (x.0.0) — check, bump, publish
-	$(MAKE) check
-	npm version major --no-git-tag-version
-	$(MAKE) _update-versions-json
-	$(MAKE) _commit-and-publish
+release-major: check ## Cut a major prerelease (x.0.0) from main
+	@node scripts/release.mjs cut major
 
-publish: ## Trigger GitHub Actions release for current version
-	@VERSION=$$(jq -r .version package.json); \
-	echo "Publishing version $$VERSION..."; \
-	gh workflow run release.yml --field release_notes="$${RELEASE_NOTES:-}"
+publish: ## Re-run the release workflow for a release branch. Usage: make publish TAG=X.Y.Z
+	@test -n "$(TAG)" || { echo "Usage: make publish TAG=X.Y.Z"; exit 1; }
+	gh workflow run release.yml --ref "release/$(TAG)" --field release_notes="$${RELEASE_NOTES:-}"
 
-promote: ## Promote a release from prerelease to stable+Latest (defaults to current package.json version; override with TAG=X.Y.Z)
-	@TAG=$${TAG:-$$(jq -r .version package.json)}; \
-	echo "Promoting release $$TAG to stable + Latest..."; \
-	gh release edit "$$TAG" --prerelease=false --latest; \
-	echo "✅ $$TAG is now the Latest release"
+promote: ## Make a prerelease stable+Latest and merge its version to main (newest by default, or TAG=X.Y.Z)
+	@node scripts/release.mjs promote $(TAG)
 
-# Internal targets (not in help)
-
-_update-versions-json:
-	@VERSION=$$(jq -r .version package.json); \
-	jq --arg v "$$VERSION" --arg m "$(MIN_OBSIDIAN)" '. + {($$v): $$m}' versions.json > versions.json.tmp && \
-	mv versions.json.tmp versions.json; \
-	echo "Updated versions.json with $$VERSION → $(MIN_OBSIDIAN)"
-
-_commit-and-publish:
-	@VERSION=$$(jq -r .version package.json); \
-	git add package.json package-lock.json manifest.json mcpb/manifest.json src/version.ts versions.json; \
-	git commit -m "chore: Bump version to $$VERSION"; \
-	git push origin HEAD; \
-	echo "Triggering release for $$VERSION..."; \
-	gh workflow run release.yml --field release_notes="$${RELEASE_NOTES:-}"
+listing: ## Check that the plugin is still in Obsidian's community plugin list
+	@node scripts/listing-watch.mjs
 
 # --- Utility ---
 
