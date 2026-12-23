@@ -37,8 +37,8 @@ function makeFile(path: string): TFile {
   }) as TFile;
 }
 
-function render(files: Record<string, string>) {
-  const all = [...Object.keys(files), ...Object.keys(NOTES)].map(makeFile);
+function render(files: Record<string, string>, notes = NOTES) {
+  const all = [...Object.keys(files), ...Object.keys(notes)].map(makeFile);
   const app = {
     vault: {
       getFiles: () => all,
@@ -47,7 +47,7 @@ function render(files: Record<string, string>) {
       read: async (file: TFile) => files[file.path] ?? ''
     },
     metadataCache: {
-      getFileCache: (file: TFile) => ({ frontmatter: NOTES[file.path] }),
+      getFileCache: (file: TFile) => ({ frontmatter: notes[file.path] }),
       trigger: () => undefined
     }
   } as unknown as App;
@@ -56,7 +56,7 @@ function render(files: Record<string, string>) {
   return async (action: string, params: Record<string, unknown> = {}) => {
     const response = await router.route({ operation: 'bases', action, params });
     expect(response.error).toBeUndefined();
-    return formatResponse('bases', action, response.result);
+    return formatResponse('bases', action, response.result, params.raw === true);
   };
 }
 
@@ -106,5 +106,65 @@ describe('readable output of the bases operations', () => {
   it('query says so when nothing matches', async () => {
     const none = render({ 'none.base': BASE.replace('active', 'paused') });
     expect(await none('query', { path: 'none.base' })).toContain('No matching entries found.');
+  });
+
+  describe('with view settings', () => {
+    const path = 'areas/ordered.base';
+    const files = {
+      [path]: [
+        'summaries:',
+        '  total: sum',
+        'formulas:',
+        "  label: 'status'",
+        'views:',
+        '  - type: table',
+        '    name: Ordered',
+        '    order: [file.name, note.status, status, formula.label, file.ctime]',
+        '    sort: [{ property: status, direction: DESC }]',
+        '  - type: cards',
+        '    name: First',
+        '    limit: 1',
+        "    filters: 'owner != \"Zoe\"'"
+      ].join('\n')
+    };
+    // Enough data that the router trims the structured result.
+    const many = Object.fromEntries(
+      Array.from({ length: 300 }, (_, i) => [`log/${i}.md`, { status: 'open', body: 'x'.repeat(500) }])
+    );
+
+    it('read shows the settings of each view and any extra keys', async () => {
+      const text = await render(files)('read', { path });
+      expect(text).toContain('summaries: {"total":"sum"}');
+      expect(text).toContain('- Ordered (table)\n   order: ["file.name","note.status","status","formula.label","file.ctime"]');
+      expect(text).toContain('sort: [{"property":"status","direction":"DESC"}]');
+      expect(text).toContain('- First (cards)\n   limit: 1\n   filters: owner != "Zoe"');
+    });
+
+    it('query shows the columns the view orders by, once each', async () => {
+      const text = await render(files)('query', { path });
+      expect(text).toContain(
+        '**roof**\n   path: projects/roof.md\n   status: active\n   formula.label: active\n   file.ctime: 1970-01-01T00:00:00.000Z\n\n'
+      );
+      expect(text).not.toContain('Mia');
+    });
+
+    it('query says when the view limit may hide notes', async () => {
+      expect(await render(files)('view', { path, viewName: 'First' }))
+        .toContain('Results: 1 (view limit reached, more notes may match)');
+      expect(await render(files)('query', { path })).toContain('Results: 2\n');
+    });
+
+    it('query keeps the total and the view when the result is large', async () => {
+      const text = await render(files, many)('query', { path });
+      expect(text).toContain('View: Ordered (table)');
+      expect(text).toContain('Results: 300');
+      expect(text).toContain('... and 280 more entries');
+      expect(text).not.toContain('xxx');
+    });
+
+    it('raw query output is still trimmed when it is large', async () => {
+      const raw = JSON.parse(await render(files, many)('query', { path, raw: true })) as Record<string, unknown>;
+      expect(raw._truncated).toBe(true);
+    });
   });
 });
