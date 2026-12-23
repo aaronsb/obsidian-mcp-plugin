@@ -15,6 +15,9 @@ import {
 import { addableCommands, allowlistEntries, listCommands } from './utils/obsidian-commands';
 import { MCPPluginSettings, mergeLoadedSettings } from './plugin-settings';
 import { classifyFromSettings, normalizeBindInput } from './utils/network-classifier';
+import { getClientSetups } from './utils/client-setup';
+
+const DOCS_URL = 'https://github.com/aaronsb/obsidian-mcp-plugin/blob/main/docs';
 
 interface ElectronShell {
 	openPath: (path: string) => Promise<string>;
@@ -569,6 +572,8 @@ function writePath(obj: Record<string, unknown>, path: string, value: unknown): 
 }
 
 class MCPSettingTab extends PluginSettingTab {
+	private selectedClient = 'claude-desktop';
+	private renderedClientValues = '';
 	plugin: ObsidianMCPPlugin;
 	private easterEggClicks = 0;
 	private easterEggTimeout?: number;
@@ -818,8 +823,8 @@ class MCPSettingTab extends PluginSettingTab {
 			heading: 'Getting started — connect a client',
 			items: [{
 				name: 'Connect a client',
-				desc: 'Claude Desktop bundle, Claude Code command, and JSON config for other MCP clients.',
-				aliases: ['mcpb', 'claude desktop', 'claude code', 'json config', 'api key'],
+				desc: 'Copy-ready setup for Claude, VS Code with Copilot, Codex, Grok Build, OpenCode, Antigravity and others.',
+				aliases: ['mcpb', 'claude desktop', 'claude code', 'json config', 'api key', 'vs code', 'copilot', 'chatgpt', 'cursor'],
 				render: (setting) => this.createProtocolInfoSection(this.asBlock(setting)),
 			}],
 		};
@@ -1744,132 +1749,74 @@ class MCPSettingTab extends PluginSettingTab {
 		resourcesList.createEl('li', {text: '📊 Vault info (obsidian://vault-info) - real-time vault metadata'});
 		resourcesList.createEl('li', {text: '🔄 Session info (obsidian://session-info) - active MCP sessions and statistics'});
 		
-		// Get correct protocol and port based on HTTPS setting
-		const protocol = this.plugin.settings.httpsEnabled ? 'https' : 'http';
-		const port = this.plugin.settings.httpsEnabled ? this.plugin.settings.httpsPort : this.plugin.settings.httpPort;
-		const baseUrl = `${protocol}://localhost:${port}`;
-		const mcpUrl = `${baseUrl}/mcp`;
+		new Setting(info).setName('Connect a client').setHeading();
+		new Setting(info)
+			.setName('Your client')
+			.setDesc('Each client has its own setup. The values below are filled in for this vault.')
+			.addDropdown(dropdown => {
+				for (const { id, name } of getClientSetups({ url: this.clientUrl() })) dropdown.addOption(id, name);
+				dropdown.setValue(this.selectedClient).onChange((id) => {
+					this.selectedClient = id;
+					this.renderClientSetup(setupEl);
+				});
+			});
+		const setupEl = info.createDiv('mcp-client-setup');
+		this.renderClientSetup(setupEl);
 
-		// === Claude Desktop (MCPB) — primary onboarding path ===
-		new Setting(info).setName("Claude desktop (.mcpb — one-click install)").setHeading();
-		info.createEl('p', {
-			text: 'Download the bundle, drop it onto Claude desktop, and paste these values in the install prompt.'
-		});
+		const guide = info.createEl('p');
+		guide.createEl('a', { text: 'Client guide', href: `${DOCS_URL}/clients.md` });
+		guide.appendText(' for other clients, Docker, and more than one vault.');
+	}
 
-		// Stable "latest" endpoint — always resolves to the most recent release
-		// asset regardless of whether this plugin build has a release yet.
-		const mcpbUrl = 'https://github.com/aaronsb/obsidian-mcp-plugin/releases/latest/download/obsidian-mcp.mcpb';
-		const downloadEl = info.createDiv('mcpb-download');
-		const downloadLink = downloadEl.createEl('a', {
-			text: '⬇ Obsidian-mcp.mcpb',
-			href: mcpbUrl,
-			cls: 'mcp-mcpb-download',
-		});
-		downloadLink.setAttribute('target', '_blank');
-		downloadLink.setAttribute('rel', 'noopener');
-
-		const mcpbValuesEl = info.createDiv('mcpb-values');
-		const urlRow = mcpbValuesEl.createDiv('mcp-config-container');
-		urlRow.createEl('strong', { text: 'URL: ' });
-		urlRow.createEl('code', { text: mcpUrl, cls: 'mcp-code-inline' });
-		this.addCopyButton(urlRow, mcpUrl);
-
-		if (!this.plugin.settings.dangerouslyDisableAuth) {
-			const keyRow = mcpbValuesEl.createDiv('mcp-config-container');
-			keyRow.createEl('strong', { text: 'API key: ' });
-			keyRow.createEl('code', { text: this.plugin.settings.apiKey, cls: 'mcp-code-inline' });
-			this.addCopyButton(keyRow, this.plugin.settings.apiKey);
-		}
-
-		// === Claude Code ===
-		new Setting(info).setName("Claude code").setHeading();
-		const commandExample = info.createDiv('protocol-command-example');
-		this.renderClaudeCodeConnection(commandExample, baseUrl);
-
-		// === Advanced: collapsed by default to keep the default view tidy ===
-		// Contains the JSON path (for Cline/Continue/custom clients and multi-vault
-		// setups) and the maker-script pointer for custom-named bundles.
-		const advanced = info.createEl('details', { cls: 'mcp-advanced-details' });
-		advanced.createEl('summary', {
-			text: 'Advanced — other MCP clients, multi-vault, custom bundles',
-			cls: 'mcp-advanced-summary',
-		});
-
-		new Setting(advanced).setName("Other MCP clients (JSON config)").setHeading();
-		advanced.createEl('p', {
-			text: 'For cline, continue, custom integrations, or multi-vault setups — add this to the client\'s MCP config file. One entry per vault if you run several Obsidian instances on different ports:'
-		});
-
-		const configExample = advanced.createDiv('desktop-config-example');
-		const configEl = configExample.createEl('pre');
-		configEl.classList.add('mcp-config-example');
-
-		const vaultName = this.app.vault.getName();
-		const configJson = this.plugin.settings.dangerouslyDisableAuth ? {
-			"mcpServers": {
-				[vaultName]: {
-					"transport": {
-						"type": "http",
-						"url": `${baseUrl}/mcp`
-					}
-				}
-			}
-		} : {
-			"mcpServers": {
-				[vaultName]: {
-					"transport": {
-						"type": "http",
-						"url": `${baseUrl}/mcp`,
-						"headers": {
-							"Authorization": `Bearer ${this.plugin.settings.apiKey}`
-						}
-					}
-				}
-			}
-		};
-
-		const configJsonText = JSON.stringify(configJson, null, 2);
-		configEl.textContent = configJsonText;
-		this.addCopyButton(configExample, configJsonText);
-
-		new Setting(advanced).setName("Custom bundle per vault").setHeading();
-		advanced.createEl('p', {
-			text: 'Clone the plugin repo and run `node scripts/make-mcpb.mjs`. It prompts for a display name, url, and api key, then writes a custom-named .mcpb you drop into claude desktop — one-click install per vault, no fields to type at install time.'
-		});
+	/** Address a client on this computer uses. The server listens on one port: the secure one when HTTPS is on. */
+	private clientUrl(): string {
+		const s = this.plugin.settings;
+		return s.httpsEnabled ? `https://localhost:${s.httpsPort}/mcp` : `http://localhost:${s.httpPort}/mcp`;
 	}
 
 	/**
-	 * Render the Claude Code connection block.
-	 *
-	 * When auth is enabled we deliberately do NOT show `claude mcp add --header`:
-	 * that CLI resolves and echoes the header value to stdout (captured by any
-	 * parent process, including AI agents), and on macOS the spawned MCP child
-	 * process argv is written to the unified log — both leak the bearer token.
-	 * Editing the config file directly avoids every one of those vectors, so the
-	 * authenticated path shows a ready-to-paste JSON snippet plus a warning
-	 * instead. The no-auth path carries no secret, so the plain CLI command is
-	 * safe and kept for convenience.
-	 *
-	 * Single source of truth for both the initial render and the live-refresh
-	 * handler, so the two cannot drift apart.
+	 * Show the setup for the selected client. Runs on first render, on a new
+	 * selection, and from the live refresh when the address or key changes.
 	 */
-	private renderClaudeCodeConnection(container: HTMLElement, baseUrl: string): void {
+	private renderClientSetup(container: HTMLElement): void {
 		container.empty();
+		const url = this.clientUrl();
+		const apiKey = this.plugin.settings.dangerouslyDisableAuth ? undefined : this.plugin.settings.apiKey;
+		this.renderedClientValues = `${url} ${apiKey ?? ''}`;
+		const setups = getClientSetups({ url, apiKey });
+		const setup = setups.find(({ id }) => id === this.selectedClient) ?? setups[0];
 
-		// One-command copy/paste — the simplest onboarding path for Claude
-		// Code. For HTTP transport the `--header` value is sent as an HTTP
-		// request header and stored in the same config file the CLI would
-		// write anyway; it is NOT placed in any spawned process's argv (that
-		// only applies to stdio transports like the deprecated mcp-remote).
-		// The JSON-config form for other clients is in the Advanced section.
-		const cmd = this.plugin.settings.dangerouslyDisableAuth
-			? `claude mcp add --transport http obsidian ${baseUrl}/mcp`
-			: `claude mcp add --transport http obsidian ${baseUrl}/mcp --header "Authorization: Bearer ${this.plugin.settings.apiKey}"`;
+		container.createEl('p', { text: setup.instructions });
 
-		const codeEl = container.createEl('code');
-		codeEl.classList.add('mcp-code-block');
-		codeEl.textContent = cmd;
-		this.addCopyButton(container, cmd);
+		if (setup.snippet === undefined) {
+			// Stable "latest" endpoint: always the most recent stable release asset.
+			container.createDiv('mcpb-download').createEl('a', {
+				text: '⬇ obsidian-mcp.mcpb',
+				href: 'https://github.com/aaronsb/obsidian-mcp-plugin/releases/latest/download/obsidian-mcp.mcpb',
+				cls: 'mcp-mcpb-download',
+			});
+			this.addCopyRow(container, 'URL: ', url);
+			if (apiKey) this.addCopyRow(container, 'API key: ', apiKey);
+		} else {
+			const block = container.createDiv();
+			block.createEl('pre', { text: setup.snippet, cls: 'mcp-config-example' });
+			this.addCopyButton(block, setup.snippet);
+		}
+
+		if (url.startsWith('https:')) {
+			const note = container.createEl('p', {
+				text: 'HTTPS is on, so the client must trust this plugin\'s certificate. Some clients have no way to do that. For a client on this computer, HTTP is enough. ',
+				cls: 'setting-item-description',
+			});
+			note.createEl('a', { text: 'How to trust the certificate', href: `${DOCS_URL}/clients.md#https` });
+		}
+	}
+
+	private addCopyRow(container: HTMLElement, label: string, value: string): void {
+		const row = container.createDiv();
+		row.createEl('strong', { text: label });
+		row.createEl('code', { text: value, cls: 'mcp-code-inline' });
+		this.addCopyButton(row, value);
 	}
 
 	private addCopyButton(container: HTMLElement, textToCopy: string): void {
@@ -1989,19 +1936,15 @@ class MCPSettingTab extends PluginSettingTab {
 			}
 		}
 		
-		// Update Claude Code connection section with proper auth handling.
-		// Rebuild via the shared renderer so the live view matches the initial
-		// render exactly (including the JSON-config + warning auth path).
-		const protocolSection = activeDocument.querySelector<HTMLElement>('.protocol-command-example');
-		if (protocolSection && info) {
-			// Get correct protocol and port based on HTTPS setting
-			const protocol = this.plugin.settings.httpsEnabled ? 'https' : 'http';
-			const port = this.plugin.settings.httpsEnabled ? this.plugin.settings.httpsPort : info.httpPort;
-			const baseUrl = `${protocol}://localhost:${port}`;
-
-			this.renderClaudeCodeConnection(protocolSection, baseUrl);
+		// Rebuild the client setup only when its values changed, so a refresh does
+		// not clear text the user is selecting.
+		const setupEl = activeDocument.querySelector<HTMLElement>('.mcp-client-setup');
+		const s = this.plugin.settings;
+		const currentValues = `${this.clientUrl()} ${s.dangerouslyDisableAuth ? '' : s.apiKey}`;
+		if (setupEl && currentValues !== this.renderedClientValues) {
+			this.renderClientSetup(setupEl);
 		}
-		
+
 		// Update any other dynamic content areas that need live updates
 		const statusElements = activeDocument.querySelectorAll('[data-live-update]');
 		for (let i = 0; i < statusElements.length; i++) {
