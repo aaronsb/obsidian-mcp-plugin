@@ -21,8 +21,13 @@ export function withOverrides<T extends object>(target: T, overrides: object): T
  * from a file list, follow links and read what they find, so they never pass a
  * path to a validated operation. With this view there is no check for a tool to
  * forget. The rules are read on every call, so a change applies at once.
+ *
+ * With `keepLinks`, the link table is filtered once and kept for as long as the
+ * view exists. Use it only for a view made for a single tool call: a traversal
+ * asks for the table again after every note it reads. Files are still checked
+ * each time.
  */
-export function readableApp(app: App, rules: PathRules): App {
+export function readableApp(app: App, rules: PathRules, { keepLinks = false } = {}): App {
   // Graph traversal asks for the same lists for every note it visits. Each is
   // filtered once per uninterrupted run of code and then dropped, so a changed
   // rule or file is never missed.
@@ -36,21 +41,29 @@ export function readableApp(app: App, rules: PathRules): App {
     rules.hasPathRules() ? files.filter((file) => rules.canRead(file.path)) : files;
   const orNull = <T extends TAbstractFile>(file: T | null): T | null =>
     file && rules.canRead(file.path) ? file : null;
+  // Checked before Obsidian sees the path too, because looking up a `file:` path
+  // already touches the disk, or on Windows another computer.
+  const lookUp = <T extends TAbstractFile>(path: string, find: (path: string) => T | null): T | null =>
+    rules.canRead(path) ? orNull(find(path)) : null;
+  type Links = MetadataCache['resolvedLinks'];
+  const readableLinks = (links: Links): Links =>
+    Object.fromEntries(Object.entries(links).filter(([source]) => rules.canRead(source)));
+  let keptLinks: Links | undefined;
 
   const readableVault = (vault: Vault): Vault => withOverrides(vault, {
     getFiles: (): TFile[] => [...oncePerRun('files', () => visible(vault.getFiles()))],
     getMarkdownFiles: (): TFile[] => [...oncePerRun('markdown', () => visible(vault.getMarkdownFiles()))],
     getAllLoadedFiles: (): TAbstractFile[] => visible(vault.getAllLoadedFiles()),
-    getAbstractFileByPath: (path: string) => orNull(vault.getAbstractFileByPath(path)),
-    getFileByPath: (path: string) => orNull(vault.getFileByPath(path)),
+    getAbstractFileByPath: (path: string) => lookUp(path, (p) => vault.getAbstractFileByPath(p)),
+    getFileByPath: (path: string) => lookUp(path, (p) => vault.getFileByPath(p)),
   });
   const readableCache = (cache: MetadataCache): MetadataCache => withOverrides(cache, {
     getFirstLinkpathDest: (link: string, source: string) => orNull(cache.getFirstLinkpathDest(link, source)),
     get resolvedLinks() {
       const links = cache.resolvedLinks;
       if (!links || !rules.hasPathRules()) return links;
-      return oncePerRun('links', () =>
-        Object.fromEntries(Object.entries(links).filter(([source]) => rules.canRead(source))));
+      if (keepLinks) return keptLinks ??= readableLinks(links);
+      return oncePerRun('links', () => readableLinks(links));
     },
   });
 

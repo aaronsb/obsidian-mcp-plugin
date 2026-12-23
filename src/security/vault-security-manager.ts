@@ -310,8 +310,8 @@ export class VaultSecurityManager {
 	 * filesystem `realpathSync` calls or audit-log writes:
 	 * - Always enforces `permissions.read`, non-empty/no-null-byte input, and
 	 *   config-directory protection (even when `pathValidation === 'disabled'`).
-	 * - When `pathValidation !== 'disabled'`, lexically validates and normalizes
-	 *   the path, then enforces `.mcpignore`, `blockedPaths`, `allowedPaths`,
+	 * - When `pathValidation !== 'disabled'`, normalizes the path, refuses it when
+	 *   it leaves the vault, then enforces `.mcpignore`, `blockedPaths`, `allowedPaths`,
 	 *   and `sandboxMode`.
 	 */
 	isPathReadable(filePath: string): boolean {
@@ -325,7 +325,7 @@ export class VaultSecurityManager {
 			return false;
 		}
 		if (this.settings.pathValidation !== 'disabled') {
-			const normalizedPath = this.validator.validatePathLexical(filePath);
+			const normalizedPath = this.validator.normalizeIndexedPath(filePath);
 			if (!normalizedPath) {
 				return false;
 			}

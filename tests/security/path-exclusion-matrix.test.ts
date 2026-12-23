@@ -42,6 +42,9 @@ const LINKS: Record<string, Record<string, number>> = {
 };
 const IGNORE = 'private/\nwork/MARK_DRAFT.md\n';
 
+/** Asks for the note behind a bare link, whose answer is the note's full path. */
+const LINK_QUERY = 'LIST FROM outgoing([[link4]])';
+
 /** Parameters that make each action touch an excluded note if nothing stops it. */
 const PARAMS: Record<string, Record<string, unknown>> = {
   'vault.list': { directory: 'private' },
@@ -126,7 +129,11 @@ const MORE_PARAMS: Record<string, Record<string, unknown>[]> = {
   'graph.tag-traverse': [{ startPath: HIDDEN, searchQuery: 'quokkas', scoreThreshold: 0, followTags: true }],
   'graph.tag-analysis': [{ startPath: 'open.md' }, { startPath: HIDDEN }],
   'graph.shared-tags': [{ startPath: 'open.md', targetPath: HIDDEN }],
-  'dataview.query': [{ query: 'TABLE cell FROM csv("private/s.csv")' }, { query: 'TABLE cell FROM csv("file:/etc/s.csv")' }],
+  'dataview.query': [{ query: 'TABLE cell FROM csv("private/s.csv")' }, { query: 'TABLE cell FROM csv("file:/etc/s.csv")' }, { query: LINK_QUERY }],
+  // Its inlinks include excluded notes.
+  'dataview.metadata': [{ path: 'open.md' }],
+  'vault.move': [{ path: 'open.md', destination: './private/moved.md' }],
+  'vault.rename': [{ path: './private/diary.md', newName: 'x' }],
   'bases.query': [{ path: 'private/hidden.base' }],
   'bases.export': [{ path: 'all.base', format: 'json' }, { path: 'all.base', format: 'markdown' }],
 };
@@ -161,7 +168,8 @@ function file(path: string): TFile {
 /** Dataview's API reduced to its structure: every lookup goes through `this.index`. */
 function fakeDataview(files: TFile[]) {
   const array = <T>(items: T[]) => ({ length: items.length, array: () => items });
-  type Index = { pages: Map<string, { serialize(index: Index): Page }>; links: { getInverse(p: string): Set<string> }; csv: { get(p: string): Promise<{ value: unknown[] }> } };
+  const byLinkText = (text: string) => files.find((f) => linkText(f.path) === text) ?? null;
+  type Index = { metadataCache: { getFirstLinkpathDest(link: string): TFile | null }; pages: Map<string, { serialize(index: Index): Page }>; links: { getInverse(p: string): Set<string> }; csv: { get(p: string): Promise<{ value: unknown[] }> } };
   type Page = Record<string, unknown> & { file: Record<string, unknown> };
   const pages = files.filter((f) => f.extension === 'md').map((f) => [f.path, {
     serialize: (index: Index): Page => ({
@@ -175,13 +183,18 @@ function fakeDataview(files: TFile[]) {
       pages: new Map(pages),
       links: { getInverse: (path: string) => new Set(Object.keys(LINKS).filter((from) => path in LINKS[from])) },
       csv: { get: async () => ({ successful: true, value: [{ cell: 'MARK_CSV' }] }) },
-      metadataCache: { resolvedLinks: LINKS, getFirstLinkpathDest: () => null },
+      metadataCache: { resolvedLinks: LINKS, getFirstLinkpathDest: byLinkText },
     } as unknown as Index,
     page(path: string) { return this.index.pages.get(path)?.serialize(this.index); },
     pages() { return array([...this.index.pages.keys()].map((path) => this.page(path))); },
     async query(dql: string) {
       const csv = /csv\("(.+?)"\)/.exec(dql)?.[1];
       if (csv) return this.index.csv.get(csv).then(({ value }) => ({ successful: true, value: { type: 'list', values: value } }));
+      const target = /FROM outgoing\(\[\[(.+?)\]\]\)/.exec(dql)?.[1];
+      if (target) {
+        const dest = this.index.metadataCache.getFirstLinkpathDest(target);
+        return { successful: true, value: { type: 'list', values: dest ? [dest.path] : [] } };
+      }
       const only = /file\.path = "(.+?)"/.exec(dql)?.[1];
       const followed = /link\("(.+?)"\)/.exec(dql)?.[1];
       if (followed && !this.page(followed)) return { successful: true, value: { type: 'list', values: [] } };
@@ -227,7 +240,7 @@ async function setUp(exclusions: boolean) {
       modify: async (f: TFile, text: string) => { record(f.path, text); },
       createFolder: async () => undefined,
     },
-    fileManager: { renameFile: async (f: TFile) => record(f.path), trashFile: async (f: TFile) => record(f.path) },
+    fileManager: { renameFile: async (f: TFile, newPath: string) => { record(f.path); record(newPath); }, trashFile: async (f: TFile) => record(f.path) },
     metadataCache: {
       resolvedLinks: LINKS, unresolvedLinks: {}, trigger: () => undefined,
       getFirstLinkpathDest: (text: string) => files.find((f) => linkText(f.path) === text) ?? find(text) ?? find(`${text}.md`),
@@ -253,13 +266,15 @@ async function setUp(exclusions: boolean) {
   return { api, ignoreManager, written, tools: createSemanticTools(api) };
 }
 
-async function run(key: string, exclusions: boolean): Promise<string> {
+async function run(
+  key: string, exclusions: boolean, calls: readonly Record<string, unknown>[] = [PARAMS[key], ...(MORE_PARAMS[key] ?? [])],
+): Promise<string> {
   const { api, tools, written } = await setUp(exclusions);
   const [operation, action] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];
   const tool = tools.find((t) => t.name === operation);
   if (!tool) throw new Error(`No tool for ${operation}`);
   if (key === 'edit.from_buffer') ContentBufferManager.getInstance().store('x', undefined, { searchText: 'quokkas' });
-  const variants = [PARAMS[key], ...(MORE_PARAMS[key] ?? [])].flatMap((params) => [params, { ...params, raw: true }]);
+  const variants = calls.flatMap((params) => [params, { ...params, raw: true }]);
   const outputs: string[] = [];
   for (const params of variants) {
     try {
@@ -286,6 +301,15 @@ describe('excluded notes', () => {
     const { api } = await setUp(true);
     const { totalResults, results } = await api.searchPaginated('quokkas', 1, 1);
     expect({ totalResults, found: results.map(({ path }) => path) }).toEqual({ totalResults: 1, found: ['open.md'] });
+  });
+
+  it.each([
+    ['dataview.metadata', { path: 'open.md' }],
+    ['dataview.query', { query: LINK_QUERY }],
+    ['vault.move', { path: 'open.md', destination: './private/moved.md' }],
+  ] as const)('%s %j shows an excluded note only when exclusions are off', async (key, params) => {
+    expect(await run(key, false, [params])).toMatch(/MARK_\w+/);
+    expect(await run(key, true, [params])).not.toMatch(/MARK_\w+/);
   });
 
   it('can be opened up again without a restart', async () => {

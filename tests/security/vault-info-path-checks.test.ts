@@ -723,6 +723,19 @@ describe('obsidian://vault-info path checks (#362)', () => {
       expect(manager.isPathReadable(null as unknown as string)).toBe(false);
     });
 
+    it.each(['Ideas.../a.md', 'Wait..../b.md', 'TODO:/a.md', 'File: budget.md', '100%00.md', 'app:/x.md'])(
+      'accepts the ordinary name %s, and still applies the rules to it', (path) => {
+        expect(makeManager().isPathReadable(path)).toBe(true);
+        expect(makeManager({ blockedPaths: [path] }).isPathReadable(path)).toBe(false);
+      });
+
+    it.each(['strict', 'disabled'] as const)('refuses a file: path with validation %s', (pathValidation) => {
+      const manager = makeManager({ pathValidation });
+      for (const path of ['file:/etc/passwd', 'file:etc/passwd', 'FILE:/etc/passwd', './file:/etc/passwd']) {
+        expect({ path, readable: manager.isPathReadable(path) }).toEqual({ path, readable: false });
+      }
+    });
+
     it('blocks .mcpignore bypass forms (./.mcpignore and notes/../.mcpignore)', () => {
       const manager = makeManager();
       expect(manager.isPathReadable('./.mcpignore')).toBe(false);

@@ -67,15 +67,37 @@ function isLink(value: object): value is { path: string; withPath(path: string):
   return typeof link.path === 'string' && typeof link.withPath === 'function';
 }
 
-/** A copy of page data in which links to unreadable notes carry only the note's name. */
-function trimLinks(value: unknown, canRead: (path: string) => boolean): unknown {
-  if (Array.isArray(value)) return value.map((item) => trimLinks(item, canRead));
+/**
+ * A copy of page data in which links to unreadable notes carry only the note's name.
+ *
+ * Dataview puts the same nested list items under both `children` and `subtasks`.
+ * `copies` keeps them shared in the copy; without it the work doubles at every
+ * list level.
+ */
+function trimLinks(value: unknown, canRead: (path: string) => boolean, copies = new Map<object, unknown>()): unknown {
   if (!value || typeof value !== 'object') return value;
+  if (copies.has(value)) return copies.get(value);
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    copies.set(value, copy);
+    for (const item of value) copy.push(trimLinks(item, canRead, copies));
+    return copy;
+  }
   if (isLink(value)) {
-    return canRead(value.path) ? value : value.withPath(value.path.replace(/^.*\//, '').replace(/\.md$/, ''));
+    const link = canRead(value.path) ? value : value.withPath(value.path.replace(/^.*\//, '').replace(/\.md$/, ''));
+    copies.set(value, link);
+    return link;
   }
   if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, trimLinks(item, canRead)]));
+  // Defined rather than assigned, so that a field named __proto__ stays a field.
+  const copy: object = {};
+  copies.set(value, copy);
+  for (const [key, item] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      value: trimLinks(item, canRead, copies), configurable: true, enumerable: true, writable: true,
+    });
+  }
+  return copy;
 }
 
 /** APIs on which the trial queries behaved. Keyed by the original API. */
@@ -153,11 +175,12 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
   return guarded;
 }
 
-/** For an API of unknown structure: refuse queries that name csv(), since it cannot be limited. */
+/** For an API of unknown structure: refuse queries that name a CSV file, since those cannot be limited. */
 function withoutCsv(api: Pick<GuardableApi, 'query'>): Pick<GuardableApi, 'query'> {
   return withOverrides(api, {
     query: async (dql: string) => {
-      if (/\bcsv\s*\(/i.test(dql)) throw new Error('csv() is not available with this version of Dataview');
+      // Dataview also reads a CSV file for FROM "some/file.csv".
+      if (/\bcsv\s*\(|\.csv\b/i.test(dql)) throw new Error('CSV files are not available with this version of Dataview');
       return api.query(dql);
     },
   });

@@ -124,6 +124,14 @@ describe('.mcpignore readonly: rules (#275)', () => {
         .rejects.toMatchObject({ code: 'TARGET_PATH_READ_ONLY' });
     });
 
+    it.each(['./sources/raw.md', 'sources/./raw.md', 'sources\\raw.md'])('applies to the path that %s stands for', async (path) => {
+      await expect(op(OperationType.UPDATE, path)).rejects.toMatchObject({ code: 'PATH_READ_ONLY' });
+      await expect(op(OperationType.MOVE, path, 'inbox/raw.md')).rejects.toMatchObject({ code: 'PATH_READ_ONLY' });
+      await expect(op(OperationType.MOVE, 'inbox/new.md', path)).rejects.toMatchObject({ code: 'TARGET_PATH_READ_ONLY' });
+      await expect(op(OperationType.RENAME, 'inbox/new.md', path)).rejects.toMatchObject({ code: 'TARGET_PATH_READ_ONLY' });
+      await expect(op(OperationType.COPY, 'inbox/new.md', path)).rejects.toMatchObject({ code: 'TARGET_PATH_READ_ONLY' });
+    });
+
     it('allows writes where !readonly: re-opened the path', async () => {
       await expect(op(OperationType.UPDATE, 'sources/notes/mine.md'))
         .resolves.toMatchObject({ type: OperationType.UPDATE });
