@@ -270,6 +270,12 @@ export class SearchFacade {
       };
     }
 
+    // A single quoted phrase
+    const phrase = /^"([^"]*\S[^"]*)"$/.exec(trimmed);
+    if (phrase) {
+      return { type: 'operator', term: phrase[1], originalQuery: query };
+    }
+
     // Natural language query - route to advanced search
     return { type: 'natural', term: trimmed, originalQuery: query };
   }
