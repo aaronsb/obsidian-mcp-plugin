@@ -54,13 +54,13 @@ release-major: check ## Cut a major prerelease (x.0.0) from main
 
 publish: ## Re-run the release workflow for a release branch. Usage: make publish TAG=X.Y.Z
 	@test -n "$(TAG)" || { echo "Usage: make publish TAG=X.Y.Z"; exit 1; }
-	gh workflow run release.yml --ref "release/$(TAG)" --field release_notes="$${RELEASE_NOTES:-}"
+	gh workflow run release.yml --ref "release/$(TAG)" --raw-field release_notes="$${RELEASE_NOTES:-}"
 
 promote: ## Make a prerelease stable+Latest and merge its version to main (newest by default, or TAG=X.Y.Z)
 	@node scripts/release.mjs promote $(TAG)
 
 listing: ## Check that the plugin is still in Obsidian's community plugin list
-	@node scripts/listing-watch.mjs
+	@git fetch --quiet origin main && git show origin/main:manifest.json | node scripts/listing-watch.mjs --stdin
 
 # --- Utility ---
 

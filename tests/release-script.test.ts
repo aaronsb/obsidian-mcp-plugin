@@ -4,7 +4,8 @@
  *
  * These tests run the real script against a throwaway repository with a bare
  * origin. `gh` is a stand-in on PATH that logs each call together with the
- * version on origin/main at that moment, which is what pins the ordering.
+ * version on origin/main at that moment, which is what pins the ordering. It keeps the
+ * Latest release in a file and fails any call that matches GH_FAIL.
  *
  * References:
  * - ADR-301: why the version on main waits for promotion.
@@ -33,6 +34,8 @@ function release(...args: string[]) {
 
 const jsonAt = (ref: string, file: string) => JSON.parse(git(['show', `${ref}:${file}`], origin));
 const ghCalls = () => fs.readFileSync(path.join(tmp, 'gh.log'), 'utf8').trim().split('\n').filter(Boolean);
+const latest = () => fs.readFileSync(path.join(tmp, 'latest'), 'utf8').trim();
+const edits = () => ghCalls().filter((call) => call.includes('release edit'));
 const branches = () => git(['branch', '--format=%(refname:short)'], origin).split('\n').sort();
 
 /** What release.yml does with a release branch: tag its head. */
@@ -52,10 +55,13 @@ beforeEach(() => {
   const bin = path.join(tmp, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(tmp, 'gh.log'), '');
+  fs.writeFileSync(path.join(tmp, 'latest'), '1.0.0\n');
   fs.writeFileSync(
     path.join(bin, 'gh'),
     `#!/bin/sh\nv=$(git --git-dir='${origin}' show main:manifest.json | grep '"version"' | tr -dc '0-9.')\n` +
-      `echo "main=$v $*" >> '${tmp}/gh.log'\n`,
+      `echo "main=$v $*" >> '${tmp}/gh.log'\n` +
+      `case "$*" in $GH_FAIL) echo 'gh is down' >&2; exit 1;; esac\n` +
+      `case "$1 $2" in 'release list') cat '${tmp}/latest';; 'release edit') echo "$3" > '${tmp}/latest';; esac\n`,
     { mode: 0o755 },
   );
   env = {
@@ -64,6 +70,7 @@ beforeEach(() => {
     GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',
     RELEASE_NOTES: '',
+    GH_FAIL: 'nothing',
   };
   fs.writeFileSync(
     path.join(tmp, 'gitconfig'),
@@ -107,7 +114,7 @@ describe('cut', () => {
       expect(jsonAt('release/1.0.1', file).version).toBe('1.0.1');
     }
     expect(jsonAt('release/1.0.1', 'versions.json')).toEqual({ '1.0.0': '1.13.0', '1.0.1': '1.13.0' });
-    expect(ghCalls()).toEqual(['main=1.0.0 workflow run release.yml --ref release/1.0.1 --field release_notes=']);
+    expect(ghCalls()).toEqual(['main=1.0.0 workflow run release.yml --ref release/1.0.1 --raw-field release_notes=']);
   });
 
   test('counts up from an unpromoted prerelease, which main does not show', () => {
@@ -115,6 +122,21 @@ describe('cut', () => {
     workflowTags('1.0.1');
     release('cut', 'patch');
     expect(branches()).toEqual(['main', 'release/1.0.1', 'release/1.0.2']);
+  });
+
+  test('names both ways forward when an earlier build never produced a release', () => {
+    release('cut', 'patch');
+    const result = release('cut', 'patch');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('make publish TAG=1.0.1');
+    expect(result.stderr).toContain('git push origin --delete release/1.0.1');
+  });
+
+  test('says how to start the build when GitHub does not accept it', () => {
+    env.GH_FAIL = 'workflow run*';
+    const result = release('cut', 'patch');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('make publish TAG=1.0.1');
   });
 
   test('refuses to release a checkout that is not main', () => {
@@ -139,7 +161,7 @@ describe('promote', () => {
     const result = release('promote', '1.0.1');
 
     expect(result.stderr).toBe('');
-    expect(ghCalls()[1]).toBe('main=1.0.0 release edit 1.0.1 --prerelease=false --latest');
+    expect(edits()).toEqual(['main=1.0.0 release edit 1.0.1 --prerelease=false --latest']);
     expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
     expect(jsonAt('main', 'versions.json')['1.0.1']).toBe('1.13.0');
     expect(branches()).toEqual(['main']);
@@ -164,15 +186,47 @@ describe('promote', () => {
     expect(jsonAt('main', 'versions.json')).toEqual({ '1.0.0': '1.13.0', '1.0.2': '1.13.0' });
   });
 
-  test('stops before users see the release when main conflicts with it', () => {
+  test('is not blocked by edits beside the version, which it keeps', () => {
     release('cut', 'patch');
     workflowTags('1.0.1');
-    const manifest = jsonAt('main', 'manifest.json');
-    commitOnMain('manifest.json', JSON.stringify({ ...manifest, minAppVersion: '1.14.0' }, null, 2) + '\n');
+    commitOnMain('manifest.json', JSON.stringify({ ...jsonAt('main', 'manifest.json'), minAppVersion: '1.14.0' }, null, 2) + '\n');
+    expect(release('promote', '1.0.1').stderr).toBe('');
+    expect(jsonAt('main', 'manifest.json')).toMatchObject({ version: '1.0.1', minAppVersion: '1.14.0' });
+    expect(jsonAt('main', 'versions.json')['1.0.1']).toBe('1.13.0');
+  });
+
+  test('leaves other open prereleases promotable', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    release('cut', 'minor');
+    workflowTags('1.1.0');
+    release('promote', '1.0.1');
+    expect(release('promote', '1.1.0').stderr).toBe('');
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.1.0');
+    expect(Object.keys(jsonAt('main', 'versions.json'))).toEqual(['1.0.0', '1.0.1', '1.1.0']);
+  });
+
+  test('refuses a tag with work that never reached main', () => {
+    release('cut', 'patch');
+    git(['fetch', '-q', 'origin']);
+    git(['switch', '-q', 'release/1.0.1']);
+    git(['commit', '-q', '--allow-empty', '-m', 'x']);
+    fs.writeFileSync(path.join(repo, 'hotfix.txt'), 'only here');
+    git(['add', 'hotfix.txt']);
+    git(['commit', '-q', '-m', 'hotfix']);
+    git(['push', '-q', 'origin', 'release/1.0.1']);
+    workflowTags('1.0.1');
     const result = release('promote', '1.0.1');
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('CONFLICT');
-    expect(ghCalls().filter((call) => call.includes('release edit'))).toEqual([]);
+    expect(result.stderr).toContain('hotfix.txt');
+    expect(edits()).toEqual([]);
+  });
+
+  test('changes nothing when the release cannot be made stable', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    env.GH_FAIL = 'release edit*';
+    expect(release('promote', '1.0.1').status).toBe(1);
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.0');
     expect(git(['worktree', 'list']).split('\n')).toHaveLength(1);
   });
 
@@ -186,8 +240,21 @@ describe('promote', () => {
     expect(blocked.stderr).toContain('make promote TAG=1.0.1');
 
     fs.rmSync(hook);
+    // An edit beside the version in between must not make this unfinishable.
+    commitOnMain('package.json', JSON.stringify({ ...jsonAt('main', 'package.json'), description: 'new' }, null, 2) + '\n');
     expect(release('promote', '1.0.1').status).toBe(0);
     expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
+  });
+
+  test('does not move Latest back while main is behind a newer stable release', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    release('cut', 'patch');
+    workflowTags('1.0.2');
+    fs.writeFileSync(path.join(tmp, 'latest'), '1.0.2\n');
+    const result = release('promote', '1.0.1');
+    expect(result.stderr).toContain('make promote TAG=1.0.2');
+    expect(latest()).toBe('1.0.2');
   });
 
   test('refuses a version older than the stable one', () => {
@@ -199,5 +266,6 @@ describe('promote', () => {
     const result = release('promote', '1.0.1');
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('newer than 1.0.1');
+    expect(latest()).toBe('1.0.2');
   });
 });

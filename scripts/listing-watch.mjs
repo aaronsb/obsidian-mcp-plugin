@@ -3,6 +3,7 @@
 //
 //   node scripts/listing-watch.mjs                  both checks
 //   node scripts/listing-watch.mjs --version-only   skip the directory list
+//   ... --stdin                                     read manifest.json from stdin
 //
 // 1. manifest.json names the stable Latest release. The directory drops the
 //    plugin when it does not.
@@ -24,7 +25,7 @@ const LIST_URL = process.env.LISTING_LIST_URL
 // Past promotions reached the list within about five hours.
 const GRACE_HOURS = 24;
 
-async function getJson(url) {
+async function getJson(url, missing) {
   const headers = { 'User-Agent': 'listing-watch' };
   if (process.env.GITHUB_TOKEN && url.startsWith('https://api.github.com/')) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
@@ -35,6 +36,7 @@ async function getJson(url) {
   } catch (error) {
     return finish(0, `Inconclusive: could not reach ${url} (${error.message}).`);
   }
+  if (response.status === 404) return finish(...missing);
   if (!response.ok) return finish(0, `Inconclusive: ${url} answered ${response.status}.`);
   try {
     return await response.json();
@@ -49,8 +51,8 @@ function finish(code, message) {
   process.exit(code);
 }
 
-const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));
-const latest = await getJson(LATEST_URL);
+const manifest = JSON.parse(readFileSync(process.argv.includes('--stdin') ? 0 : 'manifest.json', 'utf8'));
+const latest = await getJson(LATEST_URL, [1, 'There is no stable release. Obsidian lists only plugins that have one: run "make promote".']);
 if (typeof latest?.tag_name !== 'string') finish(3, 'The latest release has no tag_name. Fix scripts/listing-watch.mjs.');
 
 if (manifest.version !== latest.tag_name) {
@@ -60,7 +62,7 @@ if (manifest.version !== latest.tag_name) {
 }
 if (process.argv.includes('--version-only')) finish(0, `OK: manifest.json matches the stable release ${latest.tag_name}.`);
 
-const list = await getJson(LIST_URL);
+const list = await getJson(LIST_URL, [3, `${LIST_URL} is gone. Find where Obsidian keeps the list now and fix scripts/listing-watch.mjs.`]);
 if (!Array.isArray(list) || !list.some((plugin) => typeof plugin?.id === 'string')) {
   finish(3, 'community-plugins.json is no longer a list of plugins with ids. Fix scripts/listing-watch.mjs.');
 }

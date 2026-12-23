@@ -1,10 +1,12 @@
 /**
  * scripts/listing-watch.mjs fails when Obsidian users can no longer find the
- * plugin. The tests run the real script and feed it data: URLs, so no network
- * is involved.
+ * plugin. The tests run the real script and feed it data: URLs, or a local
+ * server where the HTTP status matters, so no outside network is involved.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -65,4 +67,38 @@ test('does not fail when the list cannot be reached', () => {
 
 test('checks only the version for a pull request', () => {
   expect(watch({ list: [{ id: 'other' }], args: ['--version-only'] }).code).toBe(0);
+});
+
+describe('when a source answers with an error', () => {
+  let server: http.Server;
+  let base: string;
+  beforeEach(async () => {
+    server = http.createServer((req, res) => {
+      res.statusCode = Number(req.url?.slice(1));
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(() => new Promise((resolve) => server.close(resolve)));
+
+  const exitCode = (urls: Record<string, string>) =>
+    new Promise((resolve) => {
+      const env = {
+        ...process.env,
+        LISTING_LATEST_URL: dataUrl({ tag_name: '1.0.0', updated_at: hoursAgo(48) }),
+        LISTING_LIST_URL: dataUrl([{ id: 'plugin' }]),
+        ...urls,
+      };
+      spawn('node', [SCRIPT], { cwd: dir, env, stdio: 'ignore' }).on('close', resolve);
+    });
+
+  test.each([
+    ['no stable release exists', 'LISTING_LATEST_URL', 404, 1],
+    ['the list has moved', 'LISTING_LIST_URL', 404, 3],
+    ['the list is briefly down', 'LISTING_LIST_URL', 503, 0],
+    ['GitHub limits the requests', 'LISTING_LATEST_URL', 403, 0],
+  ])('%s', async (_name, variable, status, expected) => {
+    expect(await exitCode({ [variable]: `${base}/${status}` })).toBe(expected);
+  });
 });

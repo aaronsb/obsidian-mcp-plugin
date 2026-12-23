@@ -34,7 +34,7 @@ BRAT does not need the bump on `main`. It lists the repository's releases, reads
 **The default branch always names the version that is published as stable.** A version that is still being proven lives on its release branch and tag.
 
 - `make release-*` branches `release/X.Y.Z` from `main`, commits the bump there, and runs the release workflow from that branch. The tag points at the bump commit, so the tagged source and the release files agree.
-- `make promote` marks the release stable, then merges its tag into `main` and deletes the release branch. The merge is tried first, so a conflict stops the promotion before users see it. The release becomes stable before the push, so `main` never names a prerelease.
+- `make promote` marks the release stable, then brings its version into `main` and deletes the release branch. It records the tag as merged and sets the version again on the current `main`, so later work on `main` and other open prereleases do not conflict with it. The release becomes stable before the push, so `main` never names a prerelease.
 - The next version number counts from the newest release tag, because `main` no longer shows an unpromoted version.
 - A daily check compares `main` with the stable release and confirms the plugin is in the directory's list. It fails visibly when either is wrong.
 
@@ -54,10 +54,12 @@ Reversibility: reversible. The scripts and workflow can go back in one change, a
 
 - A build from `main` reports the last stable version, even with newer work in it.
 - Promotion now pushes a merge commit to `main` as well as editing the release.
-- A change to the lines next to the version in `manifest.json` or `package.json`, made after the cut, conflicts at promotion. The way forward is to cut a new release.
+- Between marking a release stable and pushing `main`, the two disagree. A failed push leaves them that way until promotion runs again, and the script says so.
+- A release branch can hold only the version bump. A fix goes to `main` and into a new release.
 
 ### Neutral
 
+- The check detects a bad version on `main` and does not prevent one. The pull request run turns red, but no rule requires it to pass before a merge.
 - Prereleases that are never promoted leave their `release/X.Y.Z` branch behind and never appear in `versions.json` on `main`.
 - GitHub disables scheduled workflows in a public repository after 60 days without activity, so the daily check also stops if the project goes quiet for that long.
 
