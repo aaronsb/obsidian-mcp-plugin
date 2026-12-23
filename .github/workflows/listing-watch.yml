@@ -1,0 +1,37 @@
+name: Listing watch
+
+# Turns a silent delisting into a red check. Obsidian drops the plugin from the
+# in-app browser when manifest.json on main does not name the stable Latest
+# release, and nothing in this repository notices when it does.
+
+on:
+  schedule:
+    - cron: '41 13 * * *' # daily, offset off the hour
+  push:
+    branches: [main]
+    paths: [manifest.json]
+  pull_request:
+    paths: [manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Node builtins only, so there is nothing to install.
+      - name: Check the version and the directory listing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # A pull request can only be wrong about the version.
+          ARGS: ${{ github.event_name == 'pull_request' && '--version-only' || '' }}
+        run: node scripts/listing-watch.mjs $ARGS

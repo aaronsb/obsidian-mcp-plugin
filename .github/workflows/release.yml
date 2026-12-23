@@ -30,6 +30,16 @@ jobs:
         with:
           node-version: '24'
 
+      # main keeps the stable version, so a run from main has nothing new to
+      # release. `make release-*` creates the branch and starts this workflow.
+      - name: Check this is a release branch
+        run: |
+          expected="release/$(jq -r '.version' manifest.json)"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Run this from a release branch, not $GITHUB_REF_NAME. Use make release-patch, release-minor or release-major."
+            exit 1
+          fi
+
       - name: Install dependencies
         run: npm ci
 
@@ -92,6 +102,7 @@ jobs:
             --generate-notes \
             --notes "$NOTES" \
             --prerelease \
+            --target "$GITHUB_SHA" \
             main.js \
             manifest.json \
             styles.css \
