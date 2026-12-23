@@ -20,9 +20,20 @@ Connection works but requests are rejected with 401/403 errors.
 
 **Solutions:**
 1. **Check API key**: Ensure the key in your client config matches the one shown in plugin settings
-2. **Check config location**: For Claude Code, the config lives in `~/.claude/settings.json` (user scope) or `.mcp.json` (project scope). Verify the `headers.Authorization` value is `Bearer <your key>` (note the space after Bearer)
-3. **Regenerated key**: The API key regenerates on plugin updates — copy the new key from settings and update your config file
-4. **Don't use `claude mcp add --header`**: it echoes the resolved token to stdout and (on macOS) the unified log. Edit the config file directly instead
+2. **Check the header**: The client must send `Authorization` with the value `Bearer <your key>`, with a space after `Bearer`
+3. **Check where the client keeps its config**: Claude Code uses `~/.claude.json`, or `.mcp.json` in a project. For other clients see [Connect an AI client](clients.md)
+4. **Regenerated key**: The key changes only when you choose **Regenerate** in the plugin's settings, or when the plugin's saved settings are deleted. Copy the new key into every client
+
+## The Client Skips or Rejects the Server
+
+**Symptoms:**
+The client reports an invalid server entry, or the server never appears.
+
+**Cause:**
+Each client has its own config format. Versions of this plugin before 0.13.3 showed one JSON block with a `transport` section for every client, and most clients reject it.
+
+**Solution:**
+Replace the entry with the setup for your client, from the plugin's settings or [Connect an AI client](clients.md).
 
 ## SSL Certificate Errors
 
