@@ -680,10 +680,6 @@ export class MCPHttpServer {
   }
 
   async stop(): Promise<void> {
-    if (!this.isRunning || !this.server) {
-      return;
-    }
-
     // Clean up all active transports
     for (const [sessionId, transport] of this.transports) {
       void transport.close();
@@ -705,6 +701,10 @@ export class MCPHttpServer {
     // Shutdown MCP server pool if it exists
     if (this.mcpServerPool) {
       this.mcpServerPool.shutdown();
+    }
+
+    if (!this.isRunning || !this.server) {
+      return;
     }
 
     return new Promise<void>((resolve) => {

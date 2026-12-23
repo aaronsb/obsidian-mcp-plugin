@@ -69,11 +69,7 @@ describe('SSE notification-stream socket timeout exemption (#221)', () => {
   });
 
   afterEach(async () => {
-    // The constructor arms the SessionManager + connection-pool intervals;
-    // server.stop() short-circuits when never started, so dispose them directly
-    // to avoid leaking timers across tests.
-    (server as any).sessionManager?.stop?.();
-    await (server as any).connectionPool?.shutdown?.();
+    await server.stop();
   });
 
   test('GET /mcp (SSE stream) disables its socket idle timeout', async () => {
