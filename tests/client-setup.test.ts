@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { getClientSetups } from '../src/utils/client-setup';
+import { App } from 'obsidian';
+import { MCPHttpServer } from '../src/mcp-server';
+import { clientUrl, getClientSetups, serverName } from '../src/utils/client-setup';
 
 const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const ADDRESS = 'http://localhost:3001/mcp';
@@ -22,6 +24,15 @@ describe('client setups', () => {
     expect(section(name)).toContain(`\n${snippet}\n\`\`\``);
   });
 
+  it.each(documented.filter(({ file }) => file !== undefined))('the guide names the same file for $name', ({ name, file, instructions }) => {
+    expect(section(name)).toContain(`\`${file}\``);
+    expect(instructions).toContain(file);
+  });
+
+  it('gives a file for every setup that is not a command or a bundle', () => {
+    expect(documented.filter(({ file }) => file === undefined).map(({ id }) => id)).toEqual(['claude-desktop', 'claude-code']);
+  });
+
   it('the README shows the same Claude Code command', () => {
     expect(read('README.md')).toContain(documented.find(({ id }) => id === 'claude-code')?.snippet);
   });
@@ -39,21 +50,77 @@ describe('client setups', () => {
     },
   );
 
-  it('never wraps an entry in a transport block, which clients reject (#124)', () => {
-    for (const file of ['README.md', 'docs/clients.md', 'src/main.ts']) {
-      expect(read(file)).not.toMatch(/"transport"\s*:\s*\{/);
+  it('never wraps the address in a transport block, which clients reject (#124)', () => {
+    const shown = [read('README.md'), read('docs/clients.md'), ...withSnippets.map(({ snippet }) => snippet)];
+    for (const text of shown) expect(text).not.toMatch(/"transport"\s*:\s*\{/);
+  });
+});
+
+describe('serverName', () => {
+  it.each([
+    ['Work', 'obsidian-work'],
+    ["Zoë's Notes (2026)", 'obsidian-zoe-s-notes-2026'],
+    ['Obsidian', 'obsidian'],
+    ['日本語', 'obsidian'],
+    ['', 'obsidian'],
+    ['"; rm -rf ~ #', 'obsidian-rm-rf'],
+  ])('turns the vault name %j into %s', (vault, expected) => {
+    expect(serverName(vault)).toBe(expected);
+  });
+
+  it('stays short, because clients put it in front of every tool name', () => {
+    expect(serverName('a very long vault name that goes on and on')).toMatch(/^obsidian-[a-z0-9-]{1,24}$/);
+  });
+
+  it('gives two vaults separate entries in every client', () => {
+    const [work, home] = ['Work', 'Home'].map((vaultName) => getClientSetups({ url: ADDRESS, vaultName }));
+    work.forEach(({ snippet }, i) => {
+      if (snippet) expect(snippet.replace(/obsidian-work/g, 'obsidian-home')).toBe(home[i].snippet);
+      if (snippet) expect(snippet).toContain('obsidian-work');
+    });
+  });
+});
+
+describe('clientUrl', () => {
+  it.each([
+    [{ https: false, port: 3002, listenHost: '127.0.0.1' }, 'http://localhost:3002/mcp'],
+    [{ https: true, port: 3443, listenHost: '0.0.0.0' }, 'https://localhost:3443/mcp'],
+    [{ https: false, port: 3001, listenHost: '172.17.0.1' }, 'http://172.17.0.1:3001/mcp'],
+    [{ https: false, port: 3001, listenHost: 'fd00::1' }, 'http://[fd00::1]:3001/mcp'],
+  ])('%j is reached at %s', (server, expected) => {
+    expect(clientUrl(server)).toBe(expected);
+  });
+
+  it('comes from the port the server is using, not the one in the settings', async () => {
+    const app = new App();
+    app.vault = { ...app.vault, adapter: { basePath: '/mock' } } as unknown as App['vault'];
+    const settings = { httpPort: 3001, httpsEnabled: false };
+    const server = new MCPHttpServer(app, 39417, { settings } as unknown as ConstructorParameters<typeof MCPHttpServer>[2]);
+    try {
+      await server.start();
+      expect(server.getClientUrl()).toBe('http://localhost:39417/mcp');
+    } finally {
+      await server.stop();
     }
   });
 });
 
-describe('README links into the client guide', () => {
+describe('links between the docs', () => {
   const slug = (heading: string) => heading.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s/g, '-');
-  const anchors = [...read('docs/clients.md').matchAll(/^#+ (.+)$/gm)].map(([, heading]) => slug(heading));
-  const links = [...`${read('README.md')}${read('docs/clients.md')}`.matchAll(/\]\((?:docs\/clients\.md)?#([\w-]+)\)/g)]
-    .map(([link, anchor]) => ({ link, anchor }))
-    .filter(({ link, anchor }) => link.includes('clients.md') || !read('README.md').includes(`(#${anchor})`));
+  const anchors = (file: string) => [...read(file).matchAll(/^#+ (.+)$/gm)].map(([, heading]) => slug(heading));
+  const links = ['README.md', 'docs/clients.md', 'docs/troubleshooting.md'].flatMap((from) =>
+    [...read(from).matchAll(/\]\(([\w./-]*\.md)?#([\w-]+)\)/g)].map(([, target, anchor]) => ({
+      from,
+      to: target ? path.posix.join(path.posix.dirname(from), target) : from,
+      anchor,
+    })));
 
-  it.each(links)('#$anchor exists', ({ anchor }) => {
-    expect(anchors).toContain(anchor);
+  it.each(links)('$from links to #$anchor in $to', ({ to, anchor }) => {
+    expect(anchors(to)).toContain(anchor);
+  });
+
+  it('the settings page links to a section that exists', () => {
+    const [, anchor] = /clients\.md#([\w-]+)/.exec(read('src/main.ts')) ?? [];
+    expect(anchors('docs/clients.md')).toContain(anchor);
   });
 });

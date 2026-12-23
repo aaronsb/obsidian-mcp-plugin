@@ -14,8 +14,8 @@ import {
 } from './tools/semantic-tools';
 import { addableCommands, allowlistEntries, listCommands } from './utils/obsidian-commands';
 import { MCPPluginSettings, mergeLoadedSettings } from './plugin-settings';
-import { classifyFromSettings, normalizeBindInput } from './utils/network-classifier';
-import { getClientSetups } from './utils/client-setup';
+import { classifyFromSettings, normalizeBindInput, resolveListenHost } from './utils/network-classifier';
+import { clientUrl, getClientSetups } from './utils/client-setup';
 
 const DOCS_URL = 'https://github.com/aaronsb/obsidian-mcp-plugin/blob/main/docs';
 
@@ -35,6 +35,8 @@ interface MCPServerInfo {
 	running: boolean;
 	httpEnabled: boolean;
 	httpsEnabled: boolean;
+	/** The port in use, which differs from the setting when that one was taken. */
+	port: number;
 	httpPort: number;
 	httpsPort: number;
 	vaultName: string;
@@ -269,10 +271,8 @@ export default class ObsidianMCPPlugin extends Plugin {
 			item.addClass('mcp-statusbar-disabled');
 		} else if (this.mcpServer?.isServerRunning()) {
 			const vaultName = this.app.vault.getName();
-			const protocols: string[] = [];
-			if (this.settings.httpEnabled) protocols.push(`HTTP:${this.settings.httpPort}`);
-			if (this.settings.httpsEnabled) protocols.push(`HTTPS:${this.settings.httpsPort}`);
-			item.setText(`MCP: ${vaultName} (${protocols.join(', ')})`);
+			const protocol = this.mcpServer.getClientUrl().startsWith('https:') ? 'HTTPS' : 'HTTP';
+			item.setText(`MCP: ${vaultName} (${protocol}:${this.mcpServer.getPort()})`);
 			item.addClass('mcp-statusbar-running');
 		} else {
 			item.setText('MCP: error');
@@ -356,6 +356,9 @@ export default class ObsidianMCPPlugin extends Plugin {
 			running: this.mcpServer?.isServerRunning() || false,
 			httpEnabled: this.settings.httpEnabled,
 			httpsEnabled: this.settings.httpsEnabled,
+			port: this.mcpServer?.isServerRunning()
+				? this.mcpServer.getPort()
+				: this.settings.httpsEnabled ? this.settings.httpsPort : this.settings.httpPort,
 			httpPort: this.settings.httpPort,
 			httpsPort: this.settings.httpsPort,
 			vaultName: this.app.vault.getName(),
@@ -1454,7 +1457,7 @@ class MCPSettingTab extends PluginSettingTab {
 
 			createStatusItem('Status', info.running ? 'Running' : 'Stopped',
 				info.running ? 'success' : 'error');
-			createStatusItem('Port', (info.httpsEnabled ? info.httpsPort : info.httpPort).toString());
+			createStatusItem('Port', info.port.toString());
 			createStatusItem('Vault', info.vaultName);
 			if (info.vaultPath) {
 				createStatusItem('Path', info.vaultPath.length > 50 ? '...' + info.vaultPath.slice(-47) : info.vaultPath);
@@ -1768,10 +1771,15 @@ class MCPSettingTab extends PluginSettingTab {
 		guide.appendText(' for other clients, Docker, and more than one vault.');
 	}
 
-	/** Address a client on this computer uses. The server listens on one port: the secure one when HTTPS is on. */
+	/** The running server's address, or the one the settings lead to when it is stopped. */
 	private clientUrl(): string {
-		const s = this.plugin.settings;
-		return s.httpsEnabled ? `https://localhost:${s.httpsPort}/mcp` : `http://localhost:${s.httpPort}/mcp`;
+		const { settings: s, mcpServer } = this.plugin;
+		if (mcpServer?.isServerRunning()) return mcpServer.getClientUrl();
+		return clientUrl({
+			https: s.httpsEnabled,
+			port: s.httpsEnabled ? s.httpsPort : s.httpPort,
+			listenHost: resolveListenHost(s.bindMode, s.customBindHost),
+		});
 	}
 
 	/**
@@ -1783,7 +1791,7 @@ class MCPSettingTab extends PluginSettingTab {
 		const url = this.clientUrl();
 		const apiKey = this.plugin.settings.dangerouslyDisableAuth ? undefined : this.plugin.settings.apiKey;
 		this.renderedClientValues = `${url} ${apiKey ?? ''}`;
-		const setups = getClientSetups({ url, apiKey });
+		const setups = getClientSetups({ url, apiKey, vaultName: this.app.vault.getName() });
 		const setup = setups.find(({ id }) => id === this.selectedClient) ?? setups[0];
 
 		container.createEl('p', { text: setup.instructions });
@@ -1805,7 +1813,7 @@ class MCPSettingTab extends PluginSettingTab {
 
 		if (url.startsWith('https:')) {
 			const note = container.createEl('p', {
-				text: 'HTTPS is on, so the client must trust this plugin\'s certificate. Some clients have no way to do that. For a client on this computer, HTTP is enough. ',
+				text: 'HTTPS is on, so the client must trust this plugin\'s certificate, and some clients cannot. A client on this computer does not need HTTPS: turn it off in the server settings, then copy the setup again. ',
 				cls: 'setting-item-description',
 			});
 			note.createEl('a', { text: 'How to trust the certificate', href: `${DOCS_URL}/clients.md#https` });
@@ -1929,7 +1937,7 @@ class MCPSettingTab extends PluginSettingTab {
 					valueSpan.classList.remove('mcp-status-value', 'success', 'error');
 					valueSpan.classList.add('mcp-status-value', info.running ? 'success' : 'error');
 				} else if (text.includes('Port:') && valueSpan) {
-					valueSpan.textContent = (info.httpsEnabled ? info.httpsPort : info.httpPort).toString();
+					valueSpan.textContent = info.port.toString();
 				} else if (text.includes('Connections:') && valueSpan) {
 					valueSpan.textContent = info.connections.toString();
 				}
@@ -1958,7 +1966,7 @@ class MCPSettingTab extends PluginSettingTab {
 					el.textContent = info.connections.toString();
 					break;
 				case 'server-port':
-					el.textContent = (info.httpsEnabled ? info.httpsPort : info.httpPort).toString();
+					el.textContent = info.port.toString();
 					break;
 			}
 		}

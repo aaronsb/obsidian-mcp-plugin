@@ -9,7 +9,12 @@ The plugin's settings show the setup for the most common clients with your own a
 
 Obsidian must be open with the plugin enabled whenever a client connects. Treat a config file that contains your key like a password, and don't commit it to a repository.
 
-Where a file path starts with `~`, that is your home folder: `/Users/you` on macOS, `/home/you` on Linux, `C:\Users\you` on Windows. If the file already lists servers, add only the `obsidian` entry.
+**About the config files**
+
+- `~` is your home folder: `/Users/you` on macOS, `/home/you` on Linux, `C:\Users\you` on Windows.
+- If the file or its folder does not exist, create it. Folders that start with a dot are hidden. To see them, press Cmd+Shift+. in Finder, press Ctrl+H in most Linux file managers, or turn on **Hidden items** in Windows Explorer.
+- If the file already lists servers, add only the `obsidian` entry.
+- The plugin's settings add your vault's name to the entry, such as `obsidian-work`, so that several vaults can sit side by side. Any name works.
 
 ## Common clients
 
@@ -34,6 +39,14 @@ claude mcp add --transport http --scope user obsidian http://localhost:3001/mcp 
 ```
 
 `--scope user` makes the vault available in every project. Without it, the server exists only in the folder where you ran the command. Check the result with `claude mcp list`.
+
+Claude Code does not overwrite an entry. To change the key or address, remove the old entry first, then add it again:
+
+```bash
+claude mcp remove obsidian --scope user
+```
+
+Setups from before version 0.13.3 belong to one folder. In that folder, remove the old entry with `claude mcp remove obsidian --scope local`.
 
 ### VS Code with GitHub Copilot
 
@@ -192,19 +205,40 @@ JetBrains AI Assistant accepts HTTP servers under Settings → Tools → AI Assi
 
 Look for "Streamable HTTP", "HTTP" or "remote" servers in its MCP documentation. You need two things: the address, and an `Authorization` header with the value `Bearer YOUR_API_KEY`. The plugin does not offer the older SSE transport, and it does not use OAuth.
 
-If the client can only start a local program, [mcp-remote](https://github.com/punkpeye/mcp-remote) can stand in between. It needs Node.js:
+If the client can only start a local program, [mcp-remote](https://github.com/punkpeye/mcp-remote) can stand in between. It needs Node.js. Add it as a program for the client to start:
 
-```bash
-npx -y mcp-remote http://localhost:3001/mcp --header "Authorization: Bearer YOUR_API_KEY" --no-oauth
+```json
+{
+  "mcpServers": {
+    "obsidian": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://localhost:3001/mcp", "--header", "Authorization:${AUTH_HEADER}", "--no-oauth"],
+      "env": {
+        "AUTH_HEADER": "Bearer YOUR_API_KEY"
+      }
+    }
+  }
+}
 ```
 
 ## Clients in Docker
 
-Inside a container, `localhost` means the container. Use `http://host.docker.internal:3001/mcp` instead. On Linux, start the container with `--add-host=host.docker.internal:host-gateway`, and change **Bind address** in the plugin's **Server & network** settings, because the plugin listens only to your own computer by default. A wider bind address lets other devices on the network try to connect, and over plain HTTP your key and notes travel unencrypted, so allow only the address you need.
+Inside a container, `localhost` means the container itself.
+
+- **Docker Desktop (macOS and Windows):** use `http://host.docker.internal:3001/mcp`.
+- **Linux, one container:** start it with `--network host`. The normal address, `http://localhost:3001/mcp`, then works without changing the plugin.
+- **Linux, Docker Compose:** host networking can stop the containers from finding each other. Instead:
+  1. In the plugin's **Server & network** settings, set **Bind address** to **Custom address…** and enter Docker's address, usually `172.17.0.1`.
+  2. Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service in your compose file, and use `http://host.docker.internal:3001/mcp`.
+  3. If it cannot connect, allow port 3001 from Docker's network in your firewall.
+
+  The plugin then stops listening on `localhost`, so give every other client the new address, `http://172.17.0.1:3001/mcp`.
+
+Do not choose **All interfaces** over plain HTTP. Other devices on your network could then try to connect, and your key and notes would travel unencrypted.
 
 **Open WebUI:** as an administrator, open Settings → Integrations → Tools, choose **+**, then **MCP**. Enter the address, set Auth to Bearer, and paste the key.
 
-**LibreChat:** add this to `librechat.yaml`. LibreChat blocks private addresses unless they are listed.
+**LibreChat:** add this to `librechat.yaml`, and add a line `OBSIDIAN_MCP_KEY=YOUR_API_KEY` to its `.env` file. LibreChat blocks private addresses unless they are listed.
 
 ```yaml
 mcpSettings:
@@ -229,10 +263,10 @@ These run on the provider's servers, so they cannot reach an address on your com
 
 ## More than one vault
 
-Each open vault runs its own server, so give each one a different port in its plugin settings. Then add one entry per vault in your client, with a different name, port and key for each.
+Each open vault runs its own server, so give each one a different port in its plugin settings. Then add one entry per vault in your client, with a different name, port and key for each. The setup in each vault's settings already has the right three.
 
-For Claude Desktop, build a bundle per vault. Clone this repository and run `node scripts/make-mcpb.mjs`. It asks for a name, address and key, and writes a bundle with everything filled in.
+For Claude Desktop, build a bundle per vault. You need Node.js. Clone this repository and run `node scripts/make-mcpb.mjs`. It asks for a name, address and key, and writes a bundle with everything filled in. The bundle contains your key in plain text, so don't share it.
 
 ## HTTPS
 
-Plain HTTP is fine for a client on the same computer, because the traffic never leaves it. With HTTPS switched on in the plugin, the address becomes `https://localhost:3443/mcp` and clients must trust the plugin's certificate. See [Trusting the self-signed certificate](../README.md#trusting-the-self-signed-certificate). Many clients do not document a way to do that, so use HTTPS only when you need it.
+Plain HTTP is fine for a client on the same computer, because the traffic never leaves it. With HTTPS switched on in the plugin, the address becomes `https://localhost:3443/mcp` and clients must trust the plugin's certificate. See [Trusting the self-signed certificate](../README.md#trusting-the-self-signed-certificate). Many clients do not document a way to do that. While HTTPS is on, the plugin does not answer on the HTTP port. To go back, turn off **Enable HTTPS server** under **Server & network** and copy the setup again.

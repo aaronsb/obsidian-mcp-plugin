@@ -8,6 +8,8 @@ related: []
 
 # ADR-100: Remove concurrent mode toggle and simplify connection setup
 
+> **Note, 2026-12-23:** ADR-110 replaces the shared JSON template below with a setup for each client. The rest of this decision stands.
+
 ## Context
 
 The plugin currently has a "concurrent sessions for agent swarms" toggle in settings, with a separate code path for single-server mode (`MCPServer`) vs pooled mode (`MCPServerPool`). This toggle was added when no MCP client supported multiple concurrent connections over HTTP — Claude Desktop required `mcp-remote` as a stdio bridge, and agent swarms were experimental.
