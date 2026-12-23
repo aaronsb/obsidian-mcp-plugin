@@ -11,6 +11,8 @@ import {
   summaryFooter,
   joinLines
 } from './utils';
+import type { BaseQueryResult, BaseYAML, EvaluatedNote, FilterExpression, ViewConfig } from '../types/bases-yaml';
+import type { BasesAPI } from '../utils/bases-api';
 
 /**
  * Format dataview.query response
@@ -475,55 +477,122 @@ export function formatDataviewMetadata(response: DataviewMetadataResponse): stri
   return joinLines(lines);
 }
 
-/**
- * Format bases.query response
- */
-interface BasesQueryResult {
-  title?: string;
-  name?: string;
-  path?: string;
-  [key: string]: unknown;
+/** Render a config value on one line, in full: a .base file is small and is read for its exact text */
+function configValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every(item => typeof item !== 'object')) return value.join(', ');
+  return JSON.stringify(value) ?? '';
 }
 
-export interface BasesQueryResponse {
-  basePath: string;
-  results: BasesQueryResult[];
-  totalCount: number;
+function viewLabel(view: ViewConfig): string {
+  return `${view.name ?? '(unnamed)'} (${view.type ?? 'no type'})`;
+}
+
+/** Render a filter tree as one expression, e.g. `a AND (b OR NOT (c))` */
+function describeFilter(filter: FilterExpression, nested = false): string {
+  if (typeof filter === 'string') {
+    return nested && /&&|\|\|/.test(filter) ? `(${filter})` : filter;
+  }
+
+  const [operator, children] = Object.entries(filter ?? {})[0] ?? [];
+  if (!Array.isArray(children) || children.length === 0 || Object.keys(filter).length !== 1) {
+    return JSON.stringify(filter);
+  }
+  const parts = children.map(child => describeFilter(child, children.length > 1));
+
+  switch (operator) {
+    case 'and':
+    case 'or': {
+      const joined = parts.join(operator === 'and' ? ' AND ' : ' OR ');
+      return nested && parts.length > 1 ? `(${joined})` : joined;
+    }
+    // Bases reads `not` as "none of these"
+    case 'not':
+      return `NOT (${parts.join(' OR ')})`;
+    default:
+      return JSON.stringify(filter);
+  }
+}
+
+/**
+ * Format bases.query and bases.view responses
+ */
+export type BasesQueryResponse = BaseQueryResult;
+
+const MAX_BASE_ROWS = 20;
+const MAX_DEFAULT_COLUMNS = 6;
+
+/** Properties that the always-present path column already shows */
+const SHOWN_BY_PATH = new Set(['file.name', 'file.path', 'file.basename', 'file.fullname']);
+
+/** The columns a view names. `note.x` and `x` are the same property. */
+function viewColumns(view: ViewConfig | undefined): string[] {
+  const named = [view?.columns, view?.order].flatMap(list => (Array.isArray(list) ? list.map(String) : []));
+  return [...new Set(named.map(name => name.replace(/^note\./, '')))];
+}
+
+/** Without named columns, show what the notes themselves carry: formulas, then frontmatter */
+function defaultColumns(notes: EvaluatedNote[]): string[] {
+  const names = new Set<string>();
+  notes.forEach(note => Object.keys(note.formulas ?? {}).forEach(key => names.add(`formula.${key}`)));
+  notes.forEach(note => Object.keys(note.frontmatter ?? {}).forEach(key => names.add(key)));
+  return [...names];
+}
+
+function baseCell(note: EvaluatedNote, column: string): string {
+  const value = note.properties?.[column];
+  if ((column === 'file.ctime' || column === 'file.mtime') && typeof value === 'number') {
+    return new Date(value).toISOString().replace(/:\d\d\.\d+Z$/, 'Z');
+  }
+  const render = (item: unknown): string =>
+    item instanceof Date && isNaN(item.getTime()) ? '' : coerceCell(item);
+  return truncate(Array.isArray(value) ? value.map(render).join(', ') : render(value), 60);
+}
+
+function tableRow(cells: string[]): string {
+  return `| ${cells.map(cell => cell.replace(/\|/g, '\\|')).join(' | ')} |`;
 }
 
 export function formatBasesQuery(response: BasesQueryResponse): string {
+  const { notes, total, view } = response;
   const lines: string[] = [];
 
-  lines.push(header(1, `Base: ${response.basePath}`));
+  lines.push(header(1, view ? `Base view: ${viewLabel(view)}` : 'Base results'));
   lines.push('');
-  lines.push(property('Results', response.totalCount.toString(), 0));
+  // `total` is counted after the view limit is applied
+  const limited = view?.limit && total >= view.limit
+    ? ` (view limit is ${view.limit}, more notes may match)`
+    : '';
+  lines.push(property('Results', `${total}${limited}`, 0));
   lines.push('');
 
-  if (response.results.length === 0) {
-    lines.push('No matching entries found.');
+  if (notes.length === 0) {
+    lines.push('No matching notes.');
     lines.push(summaryFooter());
     return joinLines(lines);
   }
 
-  // Format as simple list
-  response.results.slice(0, 20).forEach((result, i) => {
-    const title = result.title || result.name || result.path || `Entry ${i + 1}`;
-    lines.push(`${i + 1}. **${title}**`);
+  const rows = notes.slice(0, MAX_BASE_ROWS);
+  const named = viewColumns(view);
+  const available = named.length > 0 ? named : defaultColumns(rows);
+  const columns = (named.length > 0 ? available : available.slice(0, MAX_DEFAULT_COLUMNS))
+    .filter(column => !SHOWN_BY_PATH.has(column));
 
-    // Show a few properties
-    const props = Object.keys(result).filter(k => !['title', 'name', 'path'].includes(k)).slice(0, 3);
-    props.forEach(prop => {
-      lines.push(property(prop, truncate(String(result[prop]), 40), 1));
-    });
-    lines.push('');
+  lines.push(tableRow(['path', ...columns]));
+  lines.push(tableRow(['path', ...columns].map(() => '---')));
+  rows.forEach(note => {
+    lines.push(tableRow([note.path, ...columns.map(column => baseCell(note, column))]));
   });
 
-  if (response.results.length > 20) {
-    lines.push(`... and ${response.results.length - 20} more entries`);
+  if (total > rows.length) {
+    lines.push(`\n... and ${total - rows.length} more`);
+  }
+  if (named.length === 0 && available.length > MAX_DEFAULT_COLUMNS) {
+    lines.push(`\nNot shown: ${truncate(available.slice(MAX_DEFAULT_COLUMNS).join(', '), 200)}`);
   }
 
   lines.push(divider());
-  lines.push(tip('Use filters to narrow down results'));
+  lines.push(tip('Use `vault.read(path)` to open a note, or `bases.export(path, format)` for every result'));
   lines.push(summaryFooter());
 
   return joinLines(lines);
@@ -532,21 +601,14 @@ export function formatBasesQuery(response: BasesQueryResponse): string {
 /**
  * Format bases.list response
  */
-export interface BasesListResponse {
-  bases: string[];
-  count?: number;
-}
+export type BasesListResponse = Awaited<ReturnType<BasesAPI['listBases']>>;
 
-export function formatBasesList(response: BasesListResponse | string[]): string {
+export function formatBasesList(bases: BasesListResponse): string {
   const lines: string[] = [];
-
-  // Handle both array and object response
-  const bases = Array.isArray(response) ? response : response.bases;
-  const count = Array.isArray(response) ? response.length : (response.count ?? response.bases.length);
 
   lines.push(header(1, 'Available Bases'));
   lines.push('');
-  lines.push(`Found ${count} base file${count !== 1 ? 's' : ''}`);
+  lines.push(`Found ${bases.length} base file${bases.length !== 1 ? 's' : ''}`);
   lines.push('');
 
   if (bases.length === 0) {
@@ -558,9 +620,10 @@ export function formatBasesList(response: BasesListResponse | string[]): string 
   }
 
   bases.slice(0, 30).forEach((base, i) => {
-    const name = base.split('/').pop() || base;
-    lines.push(`${i + 1}. ${name}`);
-    lines.push(`   ${base}`);
+    lines.push(`${i + 1}. ${base.path}`);
+    if (base.views.length > 0) {
+      lines.push(property('Views', base.views.join(', ')));
+    }
   });
 
   if (bases.length > 30) {
@@ -577,63 +640,52 @@ export function formatBasesList(response: BasesListResponse | string[]): string 
 }
 
 /**
- * Format bases.read response
+ * Format bases.read response. The fields are optional because an empty .base
+ * file has none of them.
  */
-export interface BasesReadResponse {
-  path: string;
-  config: {
-    name?: string;
-    source?: string;
-    properties?: Record<string, unknown>;
-    views?: unknown[];
-  };
-  raw?: string;
-}
+export type BasesReadResponse = Partial<BaseYAML>;
 
 export function formatBasesRead(response: BasesReadResponse): string {
+  const { filters, formulas, properties, views, ...other } = response;
   const lines: string[] = [];
 
-  const fileName = response.path.split('/').pop() || response.path;
-  lines.push(header(1, `Base: ${fileName}`));
-  lines.push('');
-  lines.push(property('Path', response.path, 0));
-
-  if (response.config.name) {
-    lines.push(property('Name', response.config.name, 0));
-  }
-  if (response.config.source) {
-    lines.push(property('Source', response.config.source, 0));
-  }
+  lines.push(header(1, 'Base configuration'));
   lines.push('');
 
-  // Show properties
-  if (response.config.properties && Object.keys(response.config.properties).length > 0) {
-    lines.push(header(2, 'Properties'));
-    Object.entries(response.config.properties).slice(0, 10).forEach(([key, value]) => {
-      let displayValue: string;
-      if (value === null || value === undefined) {
-        displayValue = String(value);
-      } else if (typeof value === 'object') {
-        displayValue = JSON.stringify(value);
-      } else {
-        const primitive = value as string | number | boolean | bigint | symbol;
-        displayValue = String(primitive);
-      }
-      lines.push(property(key, truncate(displayValue, 50), 0));
-    });
-    if (Object.keys(response.config.properties).length > 10) {
-      lines.push(`... and ${Object.keys(response.config.properties).length - 10} more properties`);
+  if (filters) {
+    lines.push(property('Filters', describeFilter(filters), 0));
+  }
+  Object.entries(other).forEach(([key, value]) => lines.push(property(key, configValue(value), 0)));
+  if (lines.length > 2) lines.push('');
+
+  const sections: Array<[string, Record<string, unknown> | undefined]> = [
+    ['Formulas', formulas],
+    ['Properties', properties]
+  ];
+  for (const [title, entries] of sections) {
+    if (entries && Object.keys(entries).length > 0) {
+      lines.push(header(2, title));
+      Object.entries(entries).forEach(([key, value]) => lines.push(property(key, configValue(value), 0)));
+      lines.push('');
     }
-    lines.push('');
   }
 
-  // Show views count
-  if (response.config.views && response.config.views.length > 0) {
-    lines.push(property('Views', response.config.views.length.toString(), 0));
+  if (views && views.length > 0) {
+    lines.push(header(2, 'Views'));
+    views.forEach((view, i) => {
+      lines.push(`${i + 1}. ${viewLabel(view)}`);
+      Object.entries(view)
+        .filter(([key]) => key !== 'name' && key !== 'type')
+        .forEach(([key, value]) => {
+          lines.push(property(key, key === 'filters' ? describeFilter(value as FilterExpression) : configValue(value)));
+        });
+    });
+  } else {
+    lines.push('No views defined.');
   }
 
   lines.push(divider());
-  lines.push(tip('Use `bases.query(path)` to query data from this base'));
+  lines.push(tip('Use `bases.query(path, viewName)` to query data from this base'));
   lines.push(summaryFooter());
 
   return joinLines(lines);

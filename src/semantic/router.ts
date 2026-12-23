@@ -137,8 +137,14 @@ export class SemanticRouter implements RouterContext {
     const actionConfig = operationConfig?.actions?.[action];
     
     // Skip limiting for vault read operations and view file operations - we want the full document/image
+    // A readable bases query is capped by its formatter, which needs the true total and
+    // the view's columns; limiting first would drop the view from a large result.
+    const isReadableBasesQuery = operation === 'bases' &&
+                                 (action === 'query' || action === 'view') &&
+                                 params.raw !== true;
     const shouldLimit = !(operation === 'vault' && action === 'read') && 
-                       !(operation === 'view' && action === 'file');
+                       !(operation === 'view' && action === 'file') &&
+                       !isReadableBasesQuery;
     
     // Limit the result size to prevent token overflow (except for vault reads)
     const limitedResult = shouldLimit ? limitResponse(result) : result;
