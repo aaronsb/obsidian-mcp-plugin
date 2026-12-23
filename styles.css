@@ -55,8 +55,7 @@
 }
 
 /* Config example containers */
-.protocol-command-example,
-.desktop-config-example {
+.mcp-client-setup {
     user-select: text;
     -webkit-user-select: text;
     -moz-user-select: text;
@@ -64,18 +63,6 @@
 }
 
 /* Code Blocks */
-.mcp-code-block {
-    display: block;
-    padding: 10px;
-    background-color: var(--background-primary);
-    margin-top: 5px;
-    user-select: text;
-    -webkit-user-select: text;
-    -moz-user-select: text;
-    -ms-user-select: text;
-    cursor: text;
-}
-
 .mcp-config-example {
     display: block;
     padding: 10px;

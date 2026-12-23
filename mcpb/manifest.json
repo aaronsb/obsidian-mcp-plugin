@@ -4,7 +4,7 @@
   "display_name": "Obsidian MCP",
   "version": "0.13.1",
   "description": "Read, write, search, and traverse your Obsidian vault from Claude Desktop — bridges to the MCP server built into the Obsidian plugin.",
-  "long_description": "Bridges Claude Desktop to the HTTP MCP server exposed by the Obsidian MCP plugin running inside Obsidian. Open Obsidian first, enable the MCP plugin in Settings, copy the URL and API key from the plugin's Settings tab, then paste them into the install prompt below.",
+  "long_description": "Bridges Claude Desktop to the HTTP MCP server exposed by the Semantic Notes Vault MCP plugin running inside Obsidian. Open Obsidian first, enable the Semantic Notes Vault MCP plugin in Settings, copy the URL and API key from the plugin's Settings tab, then paste them into the install prompt below.",
   "author": {
     "name": "Aaron Bockelie",
     "url": "https://github.com/aaronsb"
@@ -39,14 +39,14 @@
     "url": {
       "type": "string",
       "title": "Obsidian MCP URL",
-      "description": "URL of the MCP endpoint exposed by the Obsidian MCP plugin. Find this in Obsidian → Settings → MCP. Default is http://localhost:3001/mcp; use the https:// form if you enabled HTTPS in the plugin.",
+      "description": "URL of the MCP endpoint exposed by the Semantic Notes Vault MCP plugin. Find this in Obsidian → Settings → Semantic Notes Vault MCP. Default is http://localhost:3001/mcp; use the https:// form if you enabled HTTPS in the plugin.",
       "required": true,
       "default": "http://localhost:3001/mcp"
     },
     "api_key": {
       "type": "string",
       "title": "API Key",
-      "description": "API key shown in Obsidian → Settings → MCP. Leave blank only if you disabled authentication in the plugin (not recommended).",
+      "description": "API key shown in Obsidian → Settings → Semantic Notes Vault MCP. Leave blank only if you disabled authentication in the plugin (not recommended).",
       "sensitive": true,
       "required": false,
       "default": ""

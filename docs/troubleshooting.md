@@ -8,10 +8,11 @@ Common issues and solutions for the Obsidian MCP Plugin.
 AI client cannot connect to the MCP server.
 
 **Solutions:**
-1. **Check plugin is enabled**: Settings → Community plugins → Semantic MCP should be enabled
+1. **Check plugin is enabled**: Settings → Community plugins → Semantic Notes Vault MCP should be enabled
 2. **Verify server is running**: Look for the MCP status indicator in Obsidian's status bar
 3. **Check port availability**: Default ports are 3001 (HTTP) and 3443 (HTTPS)
 4. **Firewall**: Ensure your firewall allows local connections on these ports
+5. **Try `127.0.0.1`**: Use it in place of `localhost` in the client's address. Some programs try only IPv6 for `localhost`, and the plugin listens on IPv4
 
 ## Authentication Errors
 
@@ -20,9 +21,20 @@ Connection works but requests are rejected with 401/403 errors.
 
 **Solutions:**
 1. **Check API key**: Ensure the key in your client config matches the one shown in plugin settings
-2. **Check config location**: For Claude Code, the config lives in `~/.claude/settings.json` (user scope) or `.mcp.json` (project scope). Verify the `headers.Authorization` value is `Bearer <your key>` (note the space after Bearer)
-3. **Regenerated key**: The API key regenerates on plugin updates — copy the new key from settings and update your config file
-4. **Don't use `claude mcp add --header`**: it echoes the resolved token to stdout and (on macOS) the unified log. Edit the config file directly instead
+2. **Check the header**: The client must send `Authorization` with the value `Bearer <your key>`, with a space after `Bearer`
+3. **Check where the client keeps its config**: Claude Code uses `~/.claude.json`, or `.mcp.json` in a project. For other clients see [Connect an AI client](clients.md)
+4. **Regenerated key**: The key changes only when you choose **Regenerate** in the plugin's settings, or when the plugin's saved settings are deleted. Copy the new setup into every client. For Claude Code, [remove the old entry first](clients.md#claude-code)
+
+## The Client Skips or Rejects the Server
+
+**Symptoms:**
+The client reports an invalid server entry, or the server never appears.
+
+**Cause:**
+Each client has its own config format. Versions of this plugin before 0.13.3 showed one JSON block with a `transport` section for every client, and most clients reject it.
+
+**Solution:**
+Replace the entry with the setup for your client, from the plugin's settings or [Connect an AI client](clients.md).
 
 ## SSL Certificate Errors
 
@@ -68,7 +80,7 @@ Slow responses or timeouts.
 1. **Large vault**: Enable pagination in search results
 2. **Complex queries**: Use more specific search terms
 3. **Graph traversal**: Limit depth for large, highly-connected vaults
-4. **Debug logging**: Disable debug logging in production (Settings → Semantic MCP)
+4. **Debug logging**: Disable debug logging in production (Settings → Semantic Notes Vault MCP → Interface)
 
 ## n8n Integration
 
@@ -82,9 +94,7 @@ Older versions of n8n only support SSE (Server-Sent Events) transport, while thi
 Update n8n to the latest version which supports Streamable HTTP transport.
 
 **Configuration:**
-```
-MCP URL: http://<your-ip>:3001/mcp
-```
+If n8n runs on the same computer without Docker, use `http://localhost:3001/mcp`. If it runs in Docker, see [Clients in Docker](clients.md#clients-in-docker).
 
 Ensure the plugin is enabled and the server is running (check the status bar in Obsidian).
 

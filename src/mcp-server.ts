@@ -25,6 +25,7 @@ import {
   BindMode,
   Verdict
 } from './utils/network-classifier';
+import { clientUrl } from './utils/client-setup';
 
 /** Minimal plugin interface for MCPHttpServer.
  * Includes fields from SecurePluginRef and ObsidianAPIPluginRef so the same object
@@ -714,6 +715,11 @@ export class MCPHttpServer {
         resolve();
       });
     });
+  }
+
+  /** Address that a client on this computer uses, from what the server is bound to. */
+  getClientUrl(): string {
+    return clientUrl({ https: this.isHttps, port: this.port, listenHost: this.resolvedListenHost });
   }
 
   getPort(): number {

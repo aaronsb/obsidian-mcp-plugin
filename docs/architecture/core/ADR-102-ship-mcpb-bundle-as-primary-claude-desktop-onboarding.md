@@ -10,6 +10,8 @@ related:
 
 # ADR-102: Ship MCPB bundle as primary Claude Desktop onboarding
 
+> **Note, 2026-12-23:** ADR-110 replaces item 3 of the first decision, the shared JSON template. The bundle and the Claude Code command stand. The settings page now shows one client at a time, and the guide in `docs/clients.md` covers the bundle maker.
+
 ## Context
 
 ADR-100 simplified the connection-setup surface to two paths: a `claude mcp add` CLI string for Claude Code, and a generic `mcpServers` JSON template for "other clients including Claude Desktop." Both paths still require the user to either run a CLI command or hand-edit a JSON config file and restart Claude Desktop. For non-developer Obsidian users, the JSON path is the steepest part of onboarding — locate the config file, paste the block, get the indentation right, restart.

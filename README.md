@@ -14,13 +14,13 @@ No external Node process to launch, no separate REST-API plugin to bridge throug
 
 It exposes **8 powerful tools** — each a whole family of operations, not a single call (the `vault` tool alone handles 13: list, read, create, search, move, split, combine, and more) — with first-class **Dataview** and **Bases** support plus graph traversal across links, tags, and backlinks. And every operation respects the permissions *you* set — a read-only mode, per-operation controls, and path allow/block lists — so the AI only ever does what you've allowed, not unrestricted run of your vault.
 
-**Works with any MCP-compatible client** — Claude Desktop, Claude Code, Cline, Continue.dev, and anything that speaks local MCP.
+**Works with the AI tools you already use** — Claude Desktop, Claude Code, VS Code with GitHub Copilot, Codex and the ChatGPT desktop app, Grok Build (formerly Cursor), OpenCode, Google Antigravity, and other clients that can connect to a local MCP server over HTTP.
 
 > **New to MCP?** The [Model Context Protocol](https://modelcontextprotocol.io) is the open standard that lets AI assistants interact with external tools and data. You don't need to understand it to use this — the [Quick Start](#quick-start) is three steps.
 
 ## Quick Start
 
-**Prerequisites:** an MCP-compatible AI client like Claude Desktop, Claude Code, or Continue.dev.
+**Prerequisites:** Obsidian on a desktop computer, and an AI client such as Claude Desktop, Claude Code, or VS Code with GitHub Copilot.
 
 > ## 📦 ──drag──▶ 🤖💬
 > **Download the `.mcpb` bundle from the plugin's config page → drag it onto Claude Desktop → paste your key. Done.**
@@ -40,53 +40,25 @@ For most people that's the entire setup. The numbered steps below spell it out, 
 
 ### 2. Configure Your AI Client
 
-Three onboarding paths, ordered by audience. All three are also shown in the plugin's Settings tab with copy-ready values.
+Open **Settings → Semantic Notes Vault MCP** in Obsidian and choose your client under **Connect a client**. You get the exact setup, with your own address and API key filled in, ready to copy.
 
-**📦 → 🤖 Claude Desktop — one-click `.mcpb` install (recommended)**
+**📦 → 🤖 Claude Desktop — one-click `.mcpb` install**
 
-Download `obsidian-mcp-<version>.mcpb` — either from the plugin's **Settings** tab (button right on the config page) or the [latest release](https://github.com/aaronsb/obsidian-mcp-plugin/releases/latest) — then either drag it onto the Claude Desktop window or double-click it. Claude Desktop opens an install dialog with two fields — paste the URL and API key shown in the plugin's Settings tab, hit Save, and you're done.
+Download `obsidian-mcp.mcpb` from the plugin's settings or the [latest release](https://github.com/aaronsb/obsidian-mcp-plugin/releases/latest), then drag it onto the Claude Desktop window. Paste the address and API key from the plugin's settings, save, and you're done.
 
-> *Cross-platform note:* `.mcpb` files install via Claude Desktop's bundled handler. If double-click doesn't trigger Claude on your system, drag the file onto Claude Desktop's window instead, or right-click → "Open with…" and pick Claude Desktop (then "always open with" if your OS asks). Behavior varies by platform: macOS usually auto-associates, Windows may need a one-time association, Linux varies by desktop environment.
-
-**Claude Code** — one command (copy the ready-made version with your API key from the plugin's Settings tab):
+**Claude Code — one command**
 
 ```bash
-claude mcp add --transport http obsidian http://localhost:3001/mcp --header "Authorization: Bearer YOUR_API_KEY"
+claude mcp add --transport http --scope user obsidian http://localhost:3001/mcp --header "Authorization: Bearer YOUR_API_KEY"
 ```
 
-For HTTPS, use `https://localhost:3443/mcp` instead — see [Trusting the self-signed certificate](#trusting-the-self-signed-certificate) below. **Claude Code runs on Bun, which does not read the macOS system keychain**, so you will need to set `NODE_EXTRA_CA_CERTS`.
+**Other clients**
 
-**Other MCP clients (Cline, Continue, custom integrations, multi-vault setups)**
+Every client has its own config format, so use the setup written for yours: [VS Code with GitHub Copilot](docs/clients.md#vs-code-with-github-copilot) · [Codex and the ChatGPT desktop app](docs/clients.md#codex-and-the-chatgpt-desktop-app) · [Grok Build (formerly Cursor)](docs/clients.md#grok-build-formerly-cursor) · [OpenCode](docs/clients.md#opencode) · [Google Antigravity](docs/clients.md#google-antigravity) · [Cline, Zed, JetBrains, LM Studio and more](docs/clients.md#more-clients)
 
-Add an entry to the client's MCP config file — one entry per vault if you run multiple Obsidian instances on different ports:
+ChatGPT in the browser and Claude's custom connectors run on the provider's servers and [cannot reach a vault on your computer](docs/clients.md#clients-that-cannot-connect).
 
-```json
-{
-  "mcpServers": {
-    "obsidian-vault": {
-      "transport": {
-        "type": "http",
-        "url": "http://localhost:3001/mcp",
-        "headers": {
-          "Authorization": "Bearer YOUR_API_KEY"
-        }
-      }
-    }
-  }
-}
-```
-
-**Advanced: custom `.mcpb` per vault**
-
-For multi-vault setups that want one-click install per vault, clone this repo and run the maker:
-
-```bash
-node scripts/make-mcpb.mjs
-# Prompts for display name, URL, and API key
-# Outputs obsidian-mcp-<slug>.mcpb with everything pre-filled
-```
-
-Drop the resulting bundle into Claude Desktop and click Install — no fields to type.
+Running [more than one vault](docs/clients.md#more-than-one-vault), or a client [in Docker](docs/clients.md#clients-in-docker)? Both are covered in the [client guide](docs/clients.md).
 
 ### Trusting the self-signed certificate
 
@@ -159,6 +131,7 @@ The plugin provides 8 powerful tools that give AI comprehensive vault access —
 
 Detailed documentation for each tool and feature:
 
+- [🔌 Connect an AI Client](docs/clients.md) - Setup for each client, Docker, and several vaults
 - [📁 Vault Operations](docs/tools/vault.md) - File management and search
 - [🕸️ Graph Navigation](docs/tools/graph.md) - Link traversal and analysis
 - [ℹ️ System Operations](docs/tools/system.md) - Server info, web fetch, and gated command execution
