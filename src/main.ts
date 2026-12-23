@@ -5,6 +5,8 @@ import { getVersion } from './version';
 import { Debug } from './utils/debug';
 import { MCPIgnoreManager } from './security/mcp-ignore-manager';
 import { randomBytes } from 'crypto';
+import { createServer } from 'http';
+import { join } from 'path';
 import { PluginDetector } from './utils/plugin-detector';
 import {
 	ALL_OPERATIONS, OPT_IN_ACTIONS, applyVisibilityToggle, getOperationDescription, isActionVisible, isOperationHidden,
@@ -14,6 +16,16 @@ import { addableCommands, allowlistEntries, listCommands } from './utils/obsidia
 import { MCPPluginSettings, mergeLoadedSettings } from './plugin-settings';
 import { classifyFromSettings, normalizeBindInput } from './utils/network-classifier';
 
+interface ElectronShell {
+	openPath: (path: string) => Promise<string>;
+	showItemInFolder: (path: string) => void;
+}
+
+/** Electron's shell, looked up when a button needs it because it exists only inside the desktop app. */
+function electronShell(): ElectronShell | undefined {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Electron is supplied by the Obsidian desktop app at run time and has no package here to import
+	return (require('electron') as { shell?: ElectronShell } | undefined)?.shell;
+}
 
 interface MCPServerInfo {
 	version: string;
@@ -307,8 +319,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 			}
 
 			// Try to create a temporary server to test port availability
-			const http = require('http') as typeof import('http');
-			const testServer = http.createServer();
+			const testServer = createServer();
 			return new Promise((resolve) => {
 				testServer.listen(port, '127.0.0.1', () => {
 					testServer.close(() => resolve('available')); // Port is available
@@ -1529,14 +1540,13 @@ class MCPSettingTab extends PluginSettingTab {
 					try {
 						const adapter = this.app.vault.adapter;
 						const basePath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '';
-						const nodePath = require('path') as typeof import('path');
-						const fullPath = nodePath.join(basePath, stats.filePath);
+						const fullPath = join(basePath, stats.filePath);
 						Debug.log(`Opening file at: ${fullPath}`);
 
 						// Try to access electron shell
-						const electron = require('electron') as { shell?: { openPath: (path: string) => Promise<string> } };
-						if (electron?.shell) {
-							const result = await electron.shell.openPath(fullPath);
+						const shell = electronShell();
+						if (shell) {
+							const result = await shell.openPath(fullPath);
 							Debug.log(`Shell.openPath result: ${result}`);
 							new Notice('📝 .mcpignore file opened in default app');
 						} else {
@@ -1573,13 +1583,12 @@ class MCPSettingTab extends PluginSettingTab {
 					try {
 						const adapter = this.app.vault.adapter;
 						const basePath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '';
-						const nodePath = require('path') as typeof import('path');
-						const fullPath = nodePath.join(basePath, stats.filePath);
+						const fullPath = join(basePath, stats.filePath);
 						Debug.log(`Showing file in explorer: ${fullPath}`);
 
-						const electron = require('electron') as { shell?: { showItemInFolder: (path: string) => void } };
-						if (electron?.shell) {
-							electron.shell.showItemInFolder(fullPath);
+						const shell = electronShell();
+						if (shell) {
+							shell.showItemInFolder(fullPath);
 							new Notice('📁 .mcpignore file location shown in explorer');
 						} else {
 							Debug.log('Electron shell not available for show in folder');

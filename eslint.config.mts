@@ -37,9 +37,13 @@ export default tseslint.config(
 			"obsidianmd/ui/sentence-case": ["error", { allowAutoFix: true }],
 		},
 	},
-	// builtin-modules is build-tooling only (esbuild.config.mjs), not plugin code.
-	// js-yaml is used for YAML parsing in Bases API — no built-in alternative exists.
-	//
+	// The recommended config turns this off, but Obsidian's own scan reports it.
+	{
+		files: ["src/**/*.ts"],
+		rules: {
+			"@typescript-eslint/no-require-imports": "error",
+		},
+	},
 	// obsidianmd >= 0.3.0 wires its typed plugin rules into the hybrid recommended
 	// config without a `**/*.ts` files scope, so ESLint also tries to run them on
 	// package.json (which uses the JSON language and has no parser services). The
@@ -48,7 +52,6 @@ export default tseslint.config(
 	{
 		files: ["package.json", "**/*.json"],
 		rules: {
-			"depend/ban-dependencies": "off",
 			"obsidianmd/no-plugin-as-component": "off",
 			"obsidianmd/no-view-references-in-plugin": "off",
 			"obsidianmd/no-unsupported-api": "off",
@@ -75,8 +78,6 @@ export default tseslint.config(
 			"@typescript-eslint/no-unsafe-argument": "off",
 			"@typescript-eslint/no-unsafe-call": "off",
 			"@typescript-eslint/no-unsafe-return": "off",
-			// Test oracles without @types (js-yaml) are loaded with require().
-			"@typescript-eslint/no-require-imports": "off",
 			"obsidianmd/hardcoded-config-path": "off",
 			"obsidianmd/no-global-this": "off",
 			"obsidianmd/prefer-window-timers": "off",

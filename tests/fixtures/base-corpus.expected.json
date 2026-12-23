@@ -1,0 +1,56 @@
+{
+  "string filter + single view": {
+    "filters": "status == \"active\"",
+    "views": [
+      {
+        "type": "table",
+        "name": "Active"
+      }
+    ]
+  },
+  "nested and/or/not filter + formulas + properties": {
+    "filters": {
+      "and": [
+        "file.hasTag(\"project\")",
+        {
+          "or": [
+            "priority == \"high\"",
+            {
+              "not": [
+                "status == \"done\""
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formulas": {
+      "age": "(now() - file.ctime) / 86400000",
+      "label": "title + \" (\" + status + \")\""
+    },
+    "properties": {
+      "status": {
+        "displayName": "State"
+      }
+    },
+    "views": [
+      {
+        "type": "table",
+        "name": "Board"
+      },
+      {
+        "type": "cards",
+        "name": "Cards"
+      }
+    ]
+  },
+  "mixed scalars + quotes + special chars": {
+    "title": "Quarterly: Plan",
+    "priority": 3,
+    "done": false,
+    "tags": [
+      "work",
+      "q2"
+    ]
+  }
+}
