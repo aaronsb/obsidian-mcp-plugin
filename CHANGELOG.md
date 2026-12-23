@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `MCPHttpServer.stop()` now releases its session-manager timer and connection-pool resources even when the server was constructed but never started, fixing the leaked intervals reported in [#352](https://github.com/aaronsb/obsidian-mcp-plugin/issues/352).
+- `vault.search` with a single quoted phrase now returns only the notes that contain the phrase, instead of every note that contains one of its words ([#392](https://github.com/aaronsb/obsidian-mcp-plugin/issues/392)).
 
 ### Changed
 - ⚠️ BREAKING: `vault.read` is now **faithful by default** (ADR-203, [#133](https://github.com/aaronsb/obsidian-mcp-plugin/issues/133)). It returns the **complete, byte-exact file source** (no more newline-flattened fragments) when the file fits a ~50k-char budget. Large files return a **verbatim page 1 with absolute line bookends** (`page=N` to continue) instead of a context-breaking raw dump. `returnFullFile: true` is the explicit whole-large-file override; `query`/`strategy`/`maxFragments` still return semantic fragments. The structured envelope no longer double-encodes the body. Clients that relied on the old fragmented default should pass fragment params explicitly.
