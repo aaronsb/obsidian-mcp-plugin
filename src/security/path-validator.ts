@@ -13,6 +13,19 @@ export class SecurityError extends Error {
 }
 
 /**
+ * True for a path that names something outside the vault by URL scheme.
+ *
+ * On desktop, Obsidian turns `file:/any/path` into a file object for that place
+ * on disk, and its vault methods then read and write it. Such a path has no
+ * leading slash, so it looks relative and appears to resolve inside the vault.
+ * Leading `./`, slashes and spaces are ignored, since normalizing removes them.
+ */
+export function isExternalPath(path: string): boolean {
+	const start = path.replace(/^(?:[\s\u00a0\u202f/\\]|\.[/\\])+/, '');
+	return /^file:/i.test(start) || /^[a-z][a-z0-9+.-]+:[/\\]/i.test(start);
+}
+
+/**
  * Industry-standard path validation following OWASP guidelines
  * Implements multiple defense layers to prevent path traversal attacks
  */
@@ -115,7 +128,7 @@ export class SecurePathValidator {
 		}
 
 		// Layer 3: Path type validation - Reject absolute paths
-		if (this.isAbsolutePath(userPath)) {
+		if (this.isAbsolutePath(userPath) || isExternalPath(userPath)) {
 			throw new SecurityError('Absolute paths are not allowed', 'ABSOLUTE_PATH');
 		}
 
@@ -147,7 +160,14 @@ export class SecurePathValidator {
 		}
 
 		// Convert to forward slashes for Obsidian
-		return relativePath.split(path.sep).join('/');
+		const vaultPath = relativePath.split(path.sep).join('/');
+
+		// Checked again on the result, because resolving can uncover a scheme
+		// that was not at the start: `notes/./../file:/etc/hosts`.
+		if (isExternalPath(vaultPath)) {
+			throw new SecurityError('Absolute paths are not allowed', 'ABSOLUTE_PATH');
+		}
+		return vaultPath;
 	}
 
 	/**

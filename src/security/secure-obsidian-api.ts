@@ -179,11 +179,19 @@ export class SecureObsidianAPI extends ObsidianAPI {
 				extension: activeFile.extension
 			}
 			: null;
-		await this.security.validateOperation({
-			type,
-			...(before !== undefined ? { path: before } : {}),
-			context: { method, ...context }
-		});
+		try {
+			await this.security.validateOperation({
+				type,
+				...(before !== undefined ? { path: before } : {}),
+				context: { method, ...context }
+			});
+		} catch (error) {
+			// The agent gave no path, so the refusal must not tell it which file is open.
+			if (error instanceof SecurityError && before !== undefined && error.message.includes(before)) {
+				throw new SecurityError('The path rules do not allow this for the active file', error.code);
+			}
+			throw error;
+		}
 		const after = this.getApp().workspace?.getActiveFile?.()?.path;
 		if (after !== before || (activeFile && activeFile.path !== before)) {
 			throw new SecurityError(
@@ -322,7 +330,7 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	// Bases
 
 	canRead(path: string): boolean {
-		return this.security.canRead(path);
+		return path === '/' || this.security.isPathReadable(path);
 	}
 
 	hasPathRules(): boolean {

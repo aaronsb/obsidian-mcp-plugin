@@ -5,12 +5,14 @@
  * vault with excluded notes. The action list comes from the same source as the
  * tool schemas, so a new action fails here until it has parameters below.
  *
- * Each action also runs with exclusions off. An action listed in REVEALS must
- * then show the marked text, which proves that the parameters reach it.
+ * Each action also runs with exclusions off. It must then show marked text,
+ * which proves that the parameters reach an excluded note, or be listed in
+ * NOTHING_TO_REVEAL with the reason.
  */
-import { App, TFile } from 'obsidian';
+import { App, TFile, TFolder } from 'obsidian';
 import { MCPIgnoreManager } from '../../src/security/mcp-ignore-manager';
 import { SecureObsidianAPI } from '../../src/security/secure-obsidian-api';
+import { ContentBufferManager } from '../../src/utils/content-buffer';
 import { ALL_OPERATIONS, createSemanticTools, getActionsForOperation } from '../../src/tools/semantic-tools';
 
 const HIDDEN = 'private/diary.md';
@@ -22,6 +24,9 @@ const CONTENT: Record<string, string> = {
   'all.base': BASE,
   [HIDDEN]: '# MARK_HEADING\nMARK_BODY quokkas #shared #zebra #MARK_TAG [[open]]\n',
   'private/MARK_NAME.md': 'quokkas #shared [[open]]\n',
+  'private/MARK_FOLDER/deep.md': 'quokkas\n',
+  'work/plan.md': '# Plan\n',
+  'work/MARK_DRAFT.md': 'quokkas\n',
   'private/hidden.base': BASE.replace('All', 'MARK_VIEW'),
 };
 const FRONTMATTER: Record<string, Record<string, unknown>> = {
@@ -32,7 +37,10 @@ const LINKS: Record<string, Record<string, number>> = {
   'open.md': { [HIDDEN]: 1 },
   [HIDDEN]: { 'open.md': 1 },
   'private/MARK_NAME.md': { 'open.md': 1 },
+  // So that a path and a forward link lead through an excluded note.
+  'work/plan.md': { 'private/MARK_NAME.md': 1 },
 };
+const IGNORE = 'private/\nwork/MARK_DRAFT.md\n';
 
 /** Parameters that make each action touch an excluded note if nothing stops it. */
 const PARAMS: Record<string, Record<string, unknown>> = {
@@ -90,7 +98,14 @@ const PARAMS: Record<string, Record<string, unknown>> = {
 
 /** Other ways in, run as well as the parameters above. */
 const MORE_PARAMS: Record<string, Record<string, unknown>[]> = {
-  'vault.list': [{}, { directory: '/' }],
+  'vault.list': [
+    {}, { directory: '/' }, { page: 1, pageSize: 100 }, { directory: 'private', page: 1 },
+    { directory: './private', page: 1 }, { directory: 'work', page: 1 }, { directory: 'work' },
+  ],
+  'vault.read': [{ path: './private/diary.md' }, { path: 'work/../private/diary.md' }, { path: 'file:/test/vault/private/diary.md' }],
+  'vault.copy': [{ path: 'work', destination: 'work-copy' }],
+  'edit.append': [{ path: './private/diary.md', content: 'x' }],
+  'edit.patch': [{ path: './private/diary.md', operation: 'replace', oldText: 'quokkas', newText: 'quokkas' }],
   'vault.search': [
     { query: '"quokkas #shared"' }, { query: 'tag:#zebra' }, { query: 'path:private' }, { query: '/quokkas/' },
     { query: 'quokkas AND shared' }, { query: 'quokkas', ranked: true }, { query: 'diary', searchStrategy: 'filename' },
@@ -100,7 +115,8 @@ const MORE_PARAMS: Record<string, Record<string, unknown>[]> = {
   'view.window': [{ path: HIDDEN, searchText: 'quokkas' }],
   'graph.traverse': [{ sourcePath: HIDDEN }, { sourcePath: 'open.md', followTags: true, followBacklinks: true }],
   'graph.neighbors': [{ sourcePath: HIDDEN }],
-  'graph.path': [{ sourcePath: HIDDEN, targetPath: 'open.md' }],
+  'graph.path': [{ sourcePath: HIDDEN, targetPath: 'open.md' }, { sourcePath: 'work/plan.md', targetPath: 'open.md' }],
+  'graph.forwardlinks': [{ sourcePath: 'work/plan.md' }],
   'graph.statistics': [{}],
   'graph.backlinks': [{ sourcePath: HIDDEN }],
   'graph.search-traverse': [{ startPath: HIDDEN, searchQuery: 'quokkas', scoreThreshold: 0 }],
@@ -110,17 +126,29 @@ const MORE_PARAMS: Record<string, Record<string, unknown>[]> = {
   'graph.tag-traverse': [{ startPath: HIDDEN, searchQuery: 'quokkas', scoreThreshold: 0, followTags: true }],
   'graph.tag-analysis': [{ startPath: 'open.md' }, { startPath: HIDDEN }],
   'graph.shared-tags': [{ startPath: 'open.md', targetPath: HIDDEN }],
+  'dataview.query': [{ query: 'TABLE cell FROM csv("private/s.csv")' }, { query: 'TABLE cell FROM csv("file:/etc/s.csv")' }],
   'bases.query': [{ path: 'private/hidden.base' }],
   'bases.export': [{ path: 'all.base', format: 'json' }, { path: 'all.base', format: 'markdown' }],
 };
 
-/** Actions that show marked text when exclusions are off. */
-const REVEALS = [
-  'vault.read', 'vault.search', 'vault.combine', 'view.file', 'view.window', 'view.active',
-  'bases.list', 'bases.read', 'bases.query', 'bases.view', 'bases.export',
-  'dataview.query', 'dataview.list', 'dataview.metadata',
-  'graph.search-traverse', 'graph.advanced-traverse', 'graph.tag-traverse',
-];
+/** Why an action shows no marked text even with exclusions off. */
+const NOTHING_TO_REVEAL: Record<string, string> = {
+  'workflow.suggest': 'gives general advice',
+  'system.info': 'describes the server',
+  'system.commands': 'lists Obsidian commands',
+  'system.execute': 'refused before it runs: no command is on the allowlist',
+  'system.fetch_web': 'reads the web, not the vault',
+  'graph.statistics': 'returns counts',
+  'graph.shared-tags': 'names the two given notes and tags the readable one has',
+  'dataview.validate': 'checks syntax only',
+  'dataview.status': 'describes the Dataview plugin',
+};
+
+/** What a note's own text says for a link. It is readable with the note, so it carries no mark. */
+const linkText = (path: string) => `link${Object.keys(CONTENT).indexOf(path)}`;
+
+/** Dataview's Link, which the guard recognises by `withPath`. */
+const link = (path: string): object => Object.assign(Object.create({ withPath: link }), { path });
 
 function file(path: string): TFile {
   const name = path.split('/').pop() ?? path;
@@ -133,11 +161,12 @@ function file(path: string): TFile {
 /** Dataview's API reduced to its structure: every lookup goes through `this.index`. */
 function fakeDataview(files: TFile[]) {
   const array = <T>(items: T[]) => ({ length: items.length, array: () => items });
-  type Index = { pages: Map<string, { serialize(index: Index): Page }>; links: { getInverse(p: string): Set<string> } };
+  type Index = { pages: Map<string, { serialize(index: Index): Page }>; links: { getInverse(p: string): Set<string> }; csv: { get(p: string): Promise<{ value: unknown[] }> } };
   type Page = Record<string, unknown> & { file: Record<string, unknown> };
   const pages = files.filter((f) => f.extension === 'md').map((f) => [f.path, {
     serialize: (index: Index): Page => ({
       ...FRONTMATTER[f.path],
+      ref: f.path === 'open.md' ? link('private/MARK_FOLDER/deep.md') : null,
       file: { path: f.path, name: f.basename, size: 1, inlinks: array([...index.links.getInverse(f.path)]) },
     }),
   }] as const);
@@ -145,13 +174,17 @@ function fakeDataview(files: TFile[]) {
     index: {
       pages: new Map(pages),
       links: { getInverse: (path: string) => new Set(Object.keys(LINKS).filter((from) => path in LINKS[from])) },
-      csv: { get: async () => ({ successful: true }) },
-      metadataCache: { resolvedLinks: LINKS },
+      csv: { get: async () => ({ successful: true, value: [{ cell: 'MARK_CSV' }] }) },
+      metadataCache: { resolvedLinks: LINKS, getFirstLinkpathDest: () => null },
     } as unknown as Index,
     page(path: string) { return this.index.pages.get(path)?.serialize(this.index); },
     pages() { return array([...this.index.pages.keys()].map((path) => this.page(path))); },
     async query(dql: string) {
-      const only = /file\.path = "(.+)"/.exec(dql)?.[1];
+      const csv = /csv\("(.+?)"\)/.exec(dql)?.[1];
+      if (csv) return this.index.csv.get(csv).then(({ value }) => ({ successful: true, value: { type: 'list', values: value } }));
+      const only = /file\.path = "(.+?)"/.exec(dql)?.[1];
+      const followed = /link\("(.+?)"\)/.exec(dql)?.[1];
+      if (followed && !this.page(followed)) return { successful: true, value: { type: 'list', values: [] } };
       const rows = [...this.index.pages.keys()].filter((path) => !only || path === only);
       // The link is followed through the index as well, as in [[private/diary]].mood.
       const linked = this.page(HIDDEN)?.mood ?? null;
@@ -162,34 +195,49 @@ function fakeDataview(files: TFile[]) {
 
 async function setUp(exclusions: boolean) {
   const written: string[] = [];
+  /** Records text written anywhere, and any change to an excluded note. */
+  const record = (path: string, text = '') => {
+    written.push(text);
+    if (path.startsWith('private/')) written.push('MARK_TOUCHED');
+  };
   const files = Object.keys(CONTENT).map(file);
-  const find = (path: string) => files.find((f) => f.path === path) ?? null;
+  const folders = new Map<string, TFolder>();
+  const folder = (path: string): TFolder => {
+    const existing = folders.get(path);
+    if (existing) return existing;
+    const made = Object.assign(Object.create(TFolder.prototype), { path, name: path.split('/').pop(), children: [] }) as TFolder;
+    folders.set(path, made);
+    if (path !== '/') folder(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/').children.push(made);
+    return made;
+  };
+  for (const f of files) folder(f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '/').children.push(f);
+  const find = (path: string) => files.find((f) => f.path === path) ?? folders.get(path) ?? null;
   const read = async (f: TFile) => CONTENT[f.path];
   const app = {
     vault: {
       configDir: '.obsidian', getName: () => 'Test',
       adapter: {
         basePath: '/test/vault', exists: async () => true, stat: async () => ({ mtime: 1 }),
-        read: async () => 'private/\n',
+        read: async () => IGNORE,
       },
       getFiles: () => files, getMarkdownFiles: () => files.filter((f) => f.extension === 'md'),
       getAbstractFileByPath: find, getFileByPath: find, read, cachedRead: read,
-      getRoot: () => ({ path: '/', children: files }),
-      create: async (path: string, text: string) => { written.push(text); return file(path); },
-      modify: async (_f: TFile, text: string) => { written.push(text); },
+      getRoot: () => folder('/'), getAllLoadedFiles: () => [...folders.values(), ...files],
+      create: async (path: string, text: string) => { record(path, text); return file(path); },
+      modify: async (f: TFile, text: string) => { record(f.path, text); },
       createFolder: async () => undefined,
     },
-    fileManager: { renameFile: async () => undefined, trashFile: async () => undefined },
+    fileManager: { renameFile: async (f: TFile) => record(f.path), trashFile: async (f: TFile) => record(f.path) },
     metadataCache: {
       resolvedLinks: LINKS, unresolvedLinks: {}, trigger: () => undefined,
-      getFirstLinkpathDest: (link: string) => find(link) ?? find(`${link}.md`),
+      getFirstLinkpathDest: (text: string) => files.find((f) => linkText(f.path) === text) ?? find(text) ?? find(`${text}.md`),
       getFileCache: (f: TFile) => ({
         frontmatter: FRONTMATTER[f.path],
         tags: [...(CONTENT[f.path].matchAll(/#[\w]+/g))].map(([tag]) => ({ tag })),
-        links: Object.keys(LINKS[f.path] ?? {}).map((link) => ({ link })),
+        links: Object.keys(LINKS[f.path] ?? {}).map((target) => ({ link: linkText(target) })),
       }),
     },
-    workspace: { getActiveFile: () => find(HIDDEN), getLeaf: () => null },
+    workspace: { getActiveFile: () => find('private/MARK_NAME.md'), getLeaf: () => ({ openFile: async (f: TFile) => record(f.path) }) },
     plugins: { enabledPlugins: new Set(['dataview']), plugins: {}, manifests: { dataview: { version: '0.5.68' } } },
   } as unknown as App;
   Object.assign((app as unknown as { plugins: { plugins: object } }).plugins.plugins, {
@@ -210,6 +258,7 @@ async function run(key: string, exclusions: boolean): Promise<string> {
   const [operation, action] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];
   const tool = tools.find((t) => t.name === operation);
   if (!tool) throw new Error(`No tool for ${operation}`);
+  if (key === 'edit.from_buffer') ContentBufferManager.getInstance().store('x', undefined, { searchText: 'quokkas' });
   const variants = [PARAMS[key], ...(MORE_PARAMS[key] ?? [])].flatMap((params) => [params, { ...params, raw: true }]);
   const outputs: string[] = [];
   for (const params of variants) {
@@ -243,10 +292,13 @@ describe('excluded notes', () => {
     const { api, ignoreManager } = await setUp(true);
     ignoreManager.setEnabled(false);
     expect((await api.queryBase('all.base')).notes.map(({ path }) => path)).toContain(HIDDEN);
-    expect((await api.searchPaginated('quokkas')).totalResults).toBe(3);
+    expect((await api.searchPaginated('quokkas')).totalResults).toBe(5);
   });
 
-  it.each(REVEALS)('%s does reach the note when exclusions are off', async (key) => {
-    expect(await run(key, false)).toMatch(/MARK_\w+/);
+  it.each(actions)('%s reaches an excluded note when exclusions are off', async (key) => {
+    const text = await run(key, false);
+    expect(text).not.toMatch(/is not a function|Cannot read propert/);
+    if (key in NOTHING_TO_REVEAL) expect(text).not.toMatch(/MARK_\w+/);
+    else expect(text).toMatch(/MARK_\w+/);
   });
 });

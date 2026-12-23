@@ -2,34 +2,51 @@ import { Debug } from '../utils/debug';
 import { withOverrides } from './readable-app';
 
 /**
- * Keeps notes the user has excluded out of Dataview results.
+ * Keeps notes the user has excluded, and files outside the vault, out of Dataview.
  *
  * A Dataview query can reach any note: as a source row, through a link
  * (`[[note]].field`), or in `file.inlinks`. Checking the paths in a result is
  * therefore not enough. All of those lookups go through the API's `index`, so
  * the query runs on a copy of the API whose index does not contain the excluded
- * notes.
+ * notes. Links that a visible note has to an excluded one are cut down to the
+ * name, because Dataview expands them to the full path.
  *
- * `index` is internal to Dataview. When it does not look as expected, or a trial
- * query still finds an excluded note, access is refused.
+ * `csv()` takes a path from the query and also accepts files outside the vault
+ * and web addresses. It is limited to files in the vault, with or without
+ * exclusions.
+ *
+ * `index` is internal to Dataview. When it does not look as expected, or trial
+ * queries do not behave, access is refused if any exclusion is in force.
  *
  * References:
  * - Dataview 0.5.68: src/api/plugin-api.ts, src/query/engine.ts,
- *   src/data-index/resolver.ts.
+ *   src/data-index/resolver.ts, src/data-index/index.ts (CsvCache).
  */
 
-type Paths = ReadonlySet<string>;
+interface Page {
+  serialize(...args: unknown[]): unknown;
+}
 
 interface DataviewIndex {
-  pages: Map<string, unknown>;
-  links: { getInverse(path: string): Paths };
+  pages: Map<string, Page>;
+  links: { getInverse(path: string): ReadonlySet<string> };
   csv: { get(path: string): Promise<unknown> };
-  metadataCache: { resolvedLinks: Record<string, Record<string, number>> };
+  metadataCache: {
+    resolvedLinks: Record<string, Record<string, number>>;
+    getFirstLinkpathDest(link: string, source: string): { path: string } | null;
+  };
 }
 
 interface GuardableApi {
   index: DataviewIndex;
   query(dql: string): Promise<{ successful?: boolean; value?: { values?: unknown[] } }>;
+}
+
+export interface DataviewRules {
+  hasPathRules: boolean;
+  canRead: (path: string) => boolean;
+  /** True only for the exact path of a file in the vault that agents may read. */
+  isReadableFile: (path: string) => boolean;
 }
 
 const REFUSAL = 'Dataview is not available while path exclusions are on, because this version of Dataview '
@@ -40,50 +57,108 @@ function hasExpectedShape(api: unknown): api is GuardableApi {
   return index?.pages instanceof Map
     && typeof index.links?.getInverse === 'function'
     && typeof index.csv?.get === 'function'
-    && typeof index.metadataCache?.resolvedLinks === 'object';
+    && typeof index.metadataCache?.resolvedLinks === 'object'
+    && typeof index.metadataCache.getFirstLinkpathDest === 'function';
 }
 
-/** APIs on which the trial query found nothing it should not. Keyed by the original API. */
+/** Dataview's Link class, recognised by what it can do because its name is minified. */
+function isLink(value: object): value is { path: string; withPath(path: string): unknown } {
+  const link = value as { path?: unknown; withPath?: unknown };
+  return typeof link.path === 'string' && typeof link.withPath === 'function';
+}
+
+/** A copy of page data in which links to unreadable notes carry only the note's name. */
+function trimLinks(value: unknown, canRead: (path: string) => boolean): unknown {
+  if (Array.isArray(value)) return value.map((item) => trimLinks(item, canRead));
+  if (!value || typeof value !== 'object') return value;
+  if (isLink(value)) {
+    return canRead(value.path) ? value : value.withPath(value.path.replace(/^.*\//, '').replace(/\.md$/, ''));
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, trimLinks(item, canRead)]));
+}
+
+/** APIs on which the trial queries behaved. Keyed by the original API. */
 const verified = new WeakSet<object>();
 
+async function runTrials(guarded: GuardableApi, excluded: string, readable: string | undefined): Promise<boolean> {
+  const rows = async (condition: string): Promise<number> => {
+    const { successful, value } = await guarded.query(`LIST WHERE ${condition}`);
+    return successful === true && Array.isArray(value?.values) ? value.values.length : NaN;
+  };
+  const is = (path: string) => `file.path = ${JSON.stringify(path)}`;
+  if (await rows(is(excluded)) !== 0) return false;
+  if (readable === undefined) return true;
+  // A readable note must be found, or finding no excluded one proves nothing.
+  return await rows(is(readable)) === 1
+    && await rows(`${is(readable)} AND link(${JSON.stringify(excluded)}).file.path`) === 0;
+}
+
 /**
- * The Dataview API, limited to notes for which `canRead` is true.
+ * The Dataview API, limited to what the rules allow.
  * @throws when the limit cannot be guaranteed.
  */
-export async function guardDataviewApi(api: unknown, canRead: (path: string) => boolean): Promise<unknown> {
-  if (!hasExpectedShape(api)) throw new Error(REFUSAL);
+export async function guardDataviewApi(api: unknown, rules: DataviewRules): Promise<unknown> {
+  const { hasPathRules, canRead, isReadableFile } = rules;
+  if (!hasExpectedShape(api)) {
+    if (hasPathRules) throw new Error(REFUSAL);
+    return withoutCsv(api as Pick<GuardableApi, 'query'>);
+  }
+
   const { index } = api;
   const { links, csv, metadataCache } = index;
+  const csvOverride = {
+    csv: withOverrides(csv, {
+      get: async (path: string) => {
+        if (!isReadableFile(path)) throw new Error('csv() can only read a CSV file in the vault, by its full vault path');
+        return csv.get(path);
+      },
+    }),
+  };
+  if (!hasPathRules) return withOverrides(api, { index: withOverrides(index, csvOverride) });
+
+  const pages = [...index.pages].filter(([path]) => canRead(path)).map(([path, page]) => [path, withOverrides(page, {
+    serialize: (...args: unknown[]) => trimLinks(page.serialize(...args), canRead),
+  })] as const);
 
   const guarded = withOverrides(api, {
     index: withOverrides(index, {
-      pages: new Map([...index.pages].filter(([path]) => canRead(path))),
+      ...csvOverride,
+      pages: new Map(pages),
       links: withOverrides(links, {
         getInverse: (path: string) => new Set([...links.getInverse(path)].filter(canRead)),
       }),
-      csv: withOverrides(csv, {
-        get: async (path: string) => {
-          if (!canRead(path)) throw new Error(`Access to path '${path}' is blocked`);
-          return csv.get(path);
-        },
-      }),
-      // Behind FROM [[note]] and FROM outgoing([[note]]).
       metadataCache: withOverrides(metadataCache, {
+        // Behind FROM [[note]] and FROM outgoing([[note]]).
         resolvedLinks: Object.fromEntries(
           Object.entries(metadataCache.resolvedLinks).filter(([path]) => canRead(path)),
         ),
+        // Turns a bare name into a full path, which would show where a note is.
+        getFirstLinkpathDest: (link: string, source: string) => {
+          const file = metadataCache.getFirstLinkpathDest(link, source);
+          return file && canRead(file.path) ? file : null;
+        },
       }),
     }),
   });
 
   const excluded = [...index.pages.keys()].find((path) => !canRead(path));
   if (excluded !== undefined && !verified.has(api)) {
-    const trial = await guarded.query(`LIST WHERE file.path = ${JSON.stringify(excluded)}`);
-    if (trial.successful !== true || !Array.isArray(trial.value?.values) || trial.value.values.length > 0) {
-      Debug.error('Dataview guard: the trial query was not limited to allowed notes; refusing access.');
+    if (!await runTrials(guarded, excluded, pages[0]?.[0])) {
+      Debug.error('Dataview guard: the trial queries were not limited to allowed notes; refusing access.');
       throw new Error(REFUSAL);
     }
     verified.add(api);
   }
   return guarded;
+}
+
+/** For an API of unknown structure: refuse queries that name csv(), since it cannot be limited. */
+function withoutCsv(api: Pick<GuardableApi, 'query'>): Pick<GuardableApi, 'query'> {
+  return withOverrides(api, {
+    query: async (dql: string) => {
+      if (/\bcsv\s*\(/i.test(dql)) throw new Error('csv() is not available with this version of Dataview');
+      return api.query(dql);
+    },
+  });
 }

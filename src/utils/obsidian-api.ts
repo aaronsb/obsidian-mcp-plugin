@@ -133,7 +133,7 @@ export class ObsidianAPI {
 
   /** Whether any rule could make canRead() refuse a path. */
   hasPathRules(): boolean {
-    return !!this.ignoreManager?.getEnabled() && this.ignoreManager.getStats().patternCount > 0;
+    return !!this.ignoreManager?.hasExclusions();
   }
 
   // Server info
@@ -293,9 +293,7 @@ export class ObsidianAPI {
       .map(file => file.path)
       .sort();
 
-    // Filter out excluded paths
-    const result = this.ignoreManager ? this.ignoreManager.filterPaths(filePaths) : filePaths;
-    return Promise.resolve(result);
+    return Promise.resolve(filePaths.filter(path => this.canRead(path)));
   }
 
   listFilesPaginated(
@@ -347,8 +345,8 @@ export class ObsidianAPI {
       files = vault.getAllLoadedFiles();
     }
 
-    // Create detailed file objects
-    const fileObjects: FileDetailObject[] = files.map(file => {
+    // Create detailed file objects, for what the agent may see
+    const fileObjects: FileDetailObject[] = files.filter(file => this.canRead(file.path)).map(file => {
       const isFile = file instanceof TFile;
       const result: FileDetailObject = {
         path: file.path,

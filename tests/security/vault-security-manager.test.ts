@@ -4,6 +4,7 @@ import { App } from 'obsidian';
 
 // Mock the path validator
 jest.mock('../../src/security/path-validator', () => ({
+  isExternalPath: jest.requireActual<{ isExternalPath: unknown }>('../../src/security/path-validator').isExternalPath,
   SecurePathValidator: jest.fn().mockImplementation(() => ({
     validatePath: jest.fn((path: string) => {
       if (path.includes('../')) {

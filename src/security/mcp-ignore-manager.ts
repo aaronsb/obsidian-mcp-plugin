@@ -218,6 +218,11 @@ export class MCPIgnoreManager {
     return excluded;
   }
 
+  /** Whether any exclusion is in force. `readonly:` rules hide nothing, so they do not count. */
+  hasExclusions(): boolean {
+    return this.isEnabled && this.rules.length > 0;
+  }
+
   /**
    * Check if a path is exposed read-only (#275). Reads proceed; the security
    * layer refuses create/update/delete/move/rename and any move/copy *into* it.

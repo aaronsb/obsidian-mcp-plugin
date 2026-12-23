@@ -233,10 +233,14 @@ export class DataviewTool {
     return this.detector.getDataviewStatus();
   }
 
-  /** The Dataview API, limited to the notes the user lets agents see. */
+  /** The Dataview API, limited to the vault and to the notes the user lets agents see. */
   private async getApi(): Promise<DataviewAPI> {
-    const api = this.detector.getDataviewAPI();
-    return asDataviewAPI(this.api.hasPathRules() ? await guardDataviewApi(api, (path) => this.api.canRead(path)) : api);
+    return asDataviewAPI(await guardDataviewApi(this.detector.getDataviewAPI(), {
+      hasPathRules: this.api.hasPathRules(),
+      canRead: (path) => this.api.canRead(path),
+      isReadableFile: (path) =>
+        this.api.getApp().vault.getFiles().some((file) => file.path === path) && this.api.canRead(path),
+    }));
   }
 
   /**

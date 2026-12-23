@@ -23,14 +23,23 @@ export function withOverrides<T extends object>(target: T, overrides: object): T
  * forget. The rules are read on every call, so a change applies at once.
  */
 export function readableApp(app: App, rules: PathRules): App {
+  // Graph traversal asks for the same lists for every note it visits. Each is
+  // filtered once per uninterrupted run of code and then dropped, so a changed
+  // rule or file is never missed.
+  const recent = new Map<string, unknown>();
+  const oncePerRun = <T>(key: string, compute: () => T): T => {
+    if (!recent.size) void Promise.resolve().then(() => recent.clear());
+    if (!recent.has(key)) recent.set(key, compute());
+    return recent.get(key) as T;
+  };
   const visible = <T extends TAbstractFile>(files: T[]): T[] =>
     rules.hasPathRules() ? files.filter((file) => rules.canRead(file.path)) : files;
   const orNull = <T extends TAbstractFile>(file: T | null): T | null =>
     file && rules.canRead(file.path) ? file : null;
 
   const readableVault = (vault: Vault): Vault => withOverrides(vault, {
-    getFiles: (): TFile[] => visible(vault.getFiles()),
-    getMarkdownFiles: (): TFile[] => visible(vault.getMarkdownFiles()),
+    getFiles: (): TFile[] => [...oncePerRun('files', () => visible(vault.getFiles()))],
+    getMarkdownFiles: (): TFile[] => [...oncePerRun('markdown', () => visible(vault.getMarkdownFiles()))],
     getAllLoadedFiles: (): TAbstractFile[] => visible(vault.getAllLoadedFiles()),
     getAbstractFileByPath: (path: string) => orNull(vault.getAbstractFileByPath(path)),
     getFileByPath: (path: string) => orNull(vault.getFileByPath(path)),
@@ -40,7 +49,8 @@ export function readableApp(app: App, rules: PathRules): App {
     get resolvedLinks() {
       const links = cache.resolvedLinks;
       if (!links || !rules.hasPathRules()) return links;
-      return Object.fromEntries(Object.entries(links).filter(([source]) => rules.canRead(source)));
+      return oncePerRun('links', () =>
+        Object.fromEntries(Object.entries(links).filter(([source]) => rules.canRead(source))));
     },
   });
 

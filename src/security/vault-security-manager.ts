@@ -1,5 +1,5 @@
 import { App } from 'obsidian';
-import { SecurePathValidator, SecurityError, ValidatedPath } from './path-validator';
+import { SecurePathValidator, SecurityError, ValidatedPath, isExternalPath } from './path-validator';
 import { Debug } from '../utils/debug';
 import { MCPIgnoreManager } from './mcp-ignore-manager';
 
@@ -164,7 +164,9 @@ export class VaultSecurityManager {
 					);
 				}
 
-				// Disabling path validation never opens the config directory.
+				// Disabling path validation never opens the config directory or the
+				// rest of the disk.
+				this.assertInsideVault(operation);
 				this.assertOutsideConfigDir(operation);
 
 				// Paths pass through unvalidated — that is what 'disabled' means.
@@ -203,17 +205,18 @@ export class VaultSecurityManager {
 			// undefined and still skip path validation while keeping the permission
 			// check above.
 			if (operation.path !== undefined && operation.path !== null) {
+				// Normalize first. The rules below compare text, so they must see
+				// the path that will be used: './private/a.md' is 'private/a.md'.
+				validatedPath = this.validator.validatePath(operation.path) as ValidatedPath;
+
 				// Check if path is in blocked list
-				if (this.isPathBlocked(operation.path)) {
+				if (this.isPathBlocked(validatedPath)) {
 					this.logSecurityEvent(operation, 'blocked', 'PATH_BLOCKED');
 					throw new SecurityError(
 						`Access to path '${operation.path}' is blocked`,
 						'PATH_BLOCKED'
 					);
 				}
-
-				// Validate path security
-				validatedPath = this.validator.validatePath(operation.path) as ValidatedPath;
 
 				// Check if validated path is in allowed list (if specified)
 				if (!this.isPathAllowed(validatedPath)) {
@@ -230,7 +233,7 @@ export class VaultSecurityManager {
 				if (
 					operation.type !== OperationType.READ &&
 					operation.type !== OperationType.COPY &&
-					this.isPathReadOnly(operation.path)
+					this.isPathReadOnly(validatedPath)
 				) {
 					this.logSecurityEvent(operation, 'blocked', 'PATH_READ_ONLY');
 					throw new SecurityError(
@@ -244,15 +247,15 @@ export class VaultSecurityManager {
 			// Presence, not truthiness — see the path check above. A '' destination
 			// previously skipped validation entirely and reached fileManager.
 			if (operation.targetPath !== undefined && operation.targetPath !== null) {
-				if (this.isPathBlocked(operation.targetPath)) {
+				validatedTargetPath = this.validator.validatePath(operation.targetPath) as ValidatedPath;
+
+				if (this.isPathBlocked(validatedTargetPath)) {
 					this.logSecurityEvent(operation, 'blocked', 'TARGET_PATH_BLOCKED');
 					throw new SecurityError(
 						`Access to target path '${operation.targetPath}' is blocked`,
 						'TARGET_PATH_BLOCKED'
 					);
 				}
-
-				validatedTargetPath = this.validator.validatePath(operation.targetPath) as ValidatedPath;
 
 				if (!this.isPathAllowed(validatedTargetPath)) {
 					this.logSecurityEvent(operation, 'blocked', 'TARGET_PATH_NOT_ALLOWED');
@@ -263,7 +266,7 @@ export class VaultSecurityManager {
 				}
 
 				// A target path is always written to, whatever the operation.
-				if (this.isPathReadOnly(operation.targetPath)) {
+				if (this.isPathReadOnly(validatedTargetPath)) {
 					this.logSecurityEvent(operation, 'blocked', 'TARGET_PATH_READ_ONLY');
 					throw new SecurityError(
 						`Target path '${operation.targetPath}' is read-only (.mcpignore readonly: rule)`,
@@ -318,7 +321,7 @@ export class VaultSecurityManager {
 		if (!filePath || typeof filePath !== 'string' || filePath.trim().length === 0 || filePath.includes('\0')) {
 			return false;
 		}
-		if (this.validator.isLexicallyInsideDir(filePath, this.configDir)) {
+		if (isExternalPath(filePath) || this.validator.isLexicallyInsideDir(filePath, this.configDir)) {
 			return false;
 		}
 		if (this.settings.pathValidation !== 'disabled') {
@@ -337,6 +340,15 @@ export class VaultSecurityManager {
 			}
 		}
 		return true;
+	}
+
+	private assertInsideVault(operation: VaultOperation): void {
+		for (const p of [operation.path, operation.targetPath]) {
+			if (p !== undefined && p !== null && isExternalPath(p)) {
+				this.logSecurityEvent(operation, 'blocked', 'ABSOLUTE_PATH');
+				throw new SecurityError('Absolute paths are not allowed', 'ABSOLUTE_PATH');
+			}
+		}
 	}
 
 	/**
@@ -395,18 +407,6 @@ export class VaultSecurityManager {
 			default:
 				return false;
 		}
-	}
-
-	/**
-	 * Whether a read of this vault path would pass the path rules, for filtering
-	 * many files at once. Nothing is logged. The path must come from the vault
-	 * index, because it is not normalized or resolved here.
-	 */
-	canRead(path: string): boolean {
-		return this.settings.permissions.read
-			&& !this.isPathBlocked(path, true)
-			&& this.isPathAllowed(path)
-			&& (!this.settings.sandboxMode || this.isInSandbox(path, this.settings.sandboxMode));
 	}
 
 	/** Whether the settings, apart from .mcpignore, restrict which paths can be read. */
