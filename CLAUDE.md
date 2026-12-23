@@ -119,6 +119,7 @@ make promote TAG=X.Y.Z   # once proven: stable for every user, then merged to ma
 
 - `make release-*` runs from an up-to-date `main`. It puts the bump on `release/X.Y.Z` and builds a prerelease from that branch. `main` does not change.
 - `make promote` makes the release stable, merges its bump into `main` and deletes the release branch. If it stops partway, run it again.
+- Commit nothing else to a release branch. `make promote` refuses one that holds more than the bump.
 - If the build fails before there is a release, `make publish TAG=X.Y.Z` runs it again on the same commit. When the fix needs new code, land it on `main`, delete the branch with `git push origin --delete release/X.Y.Z`, and cut again. The workflow refuses to run from `main`.
 - If a prerelease turns out to be bad, fix it on `main` and cut the next version. The bad one can stay unpromoted.
 

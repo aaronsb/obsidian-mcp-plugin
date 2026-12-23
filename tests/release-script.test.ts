@@ -61,7 +61,7 @@ beforeEach(() => {
     `#!/bin/sh\nv=$(git --git-dir='${origin}' show main:manifest.json | grep '"version"' | tr -dc '0-9.')\n` +
       `echo "main=$v $*" >> '${tmp}/gh.log'\n` +
       `case "$*" in $GH_FAIL) echo 'gh is down' >&2; exit 1;; esac\n` +
-      `case "$1 $2" in 'release list') cat '${tmp}/latest';; 'release edit') echo "$3" > '${tmp}/latest';; esac\n`,
+      `case "$1 $2" in 'api repos/{owner}/{repo}/releases/latest') cat '${tmp}/latest';; 'release edit') echo "$3" > '${tmp}/latest';; esac\n`,
     { mode: 0o755 },
   );
   env = {
@@ -206,18 +206,36 @@ describe('promote', () => {
     expect(Object.keys(jsonAt('main', 'versions.json'))).toEqual(['1.0.0', '1.0.1', '1.1.0']);
   });
 
-  test('refuses a tag with work that never reached main', () => {
+  // A lockfile is also touched by the bump, so its name alone does not give a fix away.
+  test.each(['hotfix.txt', 'versions.json'])('refuses a tag whose branch also changed %s', (file) => {
     release('cut', 'patch');
     git(['fetch', '-q', 'origin']);
     git(['switch', '-q', 'release/1.0.1']);
-    git(['commit', '-q', '--allow-empty', '-m', 'x']);
-    fs.writeFileSync(path.join(repo, 'hotfix.txt'), 'only here');
-    git(['add', 'hotfix.txt']);
-    git(['commit', '-q', '-m', 'hotfix']);
+    fs.appendFileSync(path.join(repo, file), '\n');
+    git(['add', file]);
+    git(['commit', '-q', '-m', 'fix only on the release branch']);
     git(['push', '-q', 'origin', 'release/1.0.1']);
     workflowTags('1.0.1');
-    const result = release('promote', '1.0.1');
-    expect(result.stderr).toContain('hotfix.txt');
+    expect(release('promote', '1.0.1').stderr).toContain('fix only on the release branch');
+    expect(edits()).toEqual([]);
+  });
+
+  test('promotes a release whose branch was merged by mistake and reverted', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    git(['fetch', '-q', '--tags', 'origin']);
+    git(['merge', '-q', '--no-ff', '-m', 'mistake', '1.0.1']);
+    git(['revert', '--no-edit', '-m', '1', 'HEAD']);
+    git(['push', '-q', 'origin', 'main']);
+    expect(release('promote', '1.0.1').stderr).toBe('');
+    expect(jsonAt('main', 'manifest.json').version).toBe('1.0.1');
+  });
+
+  test('stops when the Latest release cannot be read', () => {
+    release('cut', 'patch');
+    workflowTags('1.0.1');
+    env.GH_FAIL = 'api*';
+    expect(release('promote', '1.0.1').status).toBe(1);
     expect(edits()).toEqual([]);
   });
 

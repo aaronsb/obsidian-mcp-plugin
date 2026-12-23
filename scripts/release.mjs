@@ -41,8 +41,7 @@ const git = (args, cwd) => run('git', args, cwd);
 const manifestAt = (ref) => JSON.parse(git(['show', `${ref}:manifest.json`]));
 const versionAt = (ref) => manifestAt(ref).version;
 const remoteBranchExists = (branch) => git(['ls-remote', '--heads', 'origin', `refs/heads/${branch}`]) !== '';
-const latestStable = () => run('gh', ['release', 'list', '--limit', '100',
-  '--json', 'tagName,isLatest', '--jq', '.[] | select(.isLatest) | .tagName']);
+const latestStable = () => run('gh', ['api', 'repos/{owner}/{repo}/releases/latest', '--jq', '.tag_name']);
 
 function compare(a, b) {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number));
@@ -54,7 +53,7 @@ function releaseTags() {
 }
 
 function setVersion(dir, version, minAppVersion) {
-  run('npm', ['version', version, '--no-git-tag-version'], dir); // also runs sync-version.mjs
+  run('npm', ['version', version, '--no-git-tag-version', '--allow-same-version'], dir); // also runs sync-version.mjs
   const file = join(dir, 'versions.json');
   const versions = { ...JSON.parse(readFileSync(file, 'utf8')), [version]: minAppVersion };
   writeFileSync(file, JSON.stringify(versions, null, 2) + '\n');
@@ -92,9 +91,10 @@ function cut(level) {
   }[level];
   const branch = `release/${version}`;
   if (remoteBranchExists(branch)) {
-    fail(`${branch} already exists, but its build never produced a release.\n` +
-      `To build it again: make publish TAG=${version}\n` +
-      `To replace it with what is on main now: git push origin --delete ${branch}, then cut again.`);
+    fail(`${branch} already exists and has no release yet.\n` +
+      `Check for a build still running: gh run list --workflow release.yml\n` +
+      `If it failed, build it again: make publish TAG=${version}\n` +
+      `Or replace it with what is on main now: git push origin --delete ${branch}, then cut again.`);
   }
 
   inWorktree('origin/main', (dir) => {
@@ -133,11 +133,15 @@ function promote(requested) {
   if (tag === current) {
     makeStable();
   } else {
-    // The tag holds main plus the bump. Anything else on it would be lost below.
-    const range = `origin/main...refs/tags/${tag}`;
-    const extra = git(['diff', '--name-only', range]).split('\n').filter((file) => !VERSION_FILES.includes(file));
-    if (extra.length) {
-      fail(`${tag} contains changes that are not on main: ${extra.join(', ')}. Land them on main and cut a new release.`);
+    // The tag must be main plus the bump commit alone. Anything else on it would
+    // ship to users and then be missing from main.
+    const tagRef = `refs/tags/${tag}`;
+    const commits = git(['log', '--format=%h %s', `origin/main..${tagRef}`]).split('\n').filter(Boolean);
+    const extra = git(['diff', '--name-only', `origin/main...${tagRef}`]).split('\n')
+      .filter((file) => file && !VERSION_FILES.includes(file));
+    if (commits.length > 1 || extra.length) {
+      fail(`${tag} contains more than its version bump. Land the changes on main and cut a new release.\n` +
+        [...commits, ...extra].join('\n'));
     }
 
     inWorktree('origin/main', (dir) => {
