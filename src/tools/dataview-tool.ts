@@ -1,5 +1,6 @@
 import { ObsidianAPI } from '../utils/obsidian-api';
 import { PluginDetector } from '../utils/plugin-detector';
+import { guardDataviewApi } from '../security/dataview-guard';
 
 /**
  * Dataview plugin API type definitions (not provided by Dataview's package)
@@ -232,6 +233,12 @@ export class DataviewTool {
     return this.detector.getDataviewStatus();
   }
 
+  /** The Dataview API, limited to the notes the user lets agents see. */
+  private async getApi(): Promise<DataviewAPI> {
+    const api = this.detector.getDataviewAPI();
+    return asDataviewAPI(this.api.hasPathRules() ? await guardDataviewApi(api, (path) => this.api.canRead(path)) : api);
+  }
+
   /**
    * Execute a Dataview query
    */
@@ -240,9 +247,8 @@ export class DataviewTool {
       throw new Error('Dataview plugin is not available or not enabled');
     }
 
-    const dataviewAPI = asDataviewAPI(this.detector.getDataviewAPI());
-
     try {
+      const dataviewAPI = await this.getApi();
       if (format === 'dql') {
         // Execute DQL query. Dataview returns {successful: false, error}
         // for syntax/runtime errors rather than throwing — propagate that
@@ -280,14 +286,13 @@ export class DataviewTool {
   /**
    * List all pages with metadata
    */
-  listPages(source?: string): unknown {
+  async listPages(source?: string): Promise<unknown> {
     if (!this.isAvailable()) {
       throw new Error('Dataview plugin is not available or not enabled');
     }
 
-    const dataviewAPI = asDataviewAPI(this.detector.getDataviewAPI());
-
     try {
+      const dataviewAPI = await this.getApi();
       // Get pages from source (folder, tag, etc.) or all pages
       const pages: DataviewArray<DataviewPage> = source
         ? dataviewAPI.pages(source)
@@ -322,14 +327,13 @@ export class DataviewTool {
   /**
    * Get metadata for a specific page
    */
-  getPageMetadata(path: string): unknown {
+  async getPageMetadata(path: string): Promise<unknown> {
     if (!this.isAvailable()) {
       throw new Error('Dataview plugin is not available or not enabled');
     }
 
-    const dataviewAPI = asDataviewAPI(this.detector.getDataviewAPI());
-
     try {
+      const dataviewAPI = await this.getApi();
       const page: DataviewPage | null = dataviewAPI.page(path);
 
       if (!page) {

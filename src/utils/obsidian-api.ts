@@ -7,6 +7,7 @@ import { SearchResult } from './advanced-search';
 import { SearchFacade } from './search-facade';
 import { MCPIgnoreManager } from '../security/mcp-ignore-manager';
 import { Debug } from './debug';
+import { readableApp } from '../security/readable-app';
 import { BasesAPI } from './bases-api';
 import { BaseYAML, BaseQueryResult as BasesQueryResult } from '../types/bases-yaml';
 import { InputValidator, ValidationException, ValidationConfig } from '../validation/input-validator';
@@ -100,8 +101,9 @@ export class ObsidianAPI {
     this.config = config || { apiKey: '', apiUrl: '' };
     this.plugin = plugin;
     this.ignoreManager = plugin?.ignoreManager;
-    this.basesAPI = new BasesAPI(app);
-    this.searchFacade = new SearchFacade(app);
+    this.basesAPI = new BasesAPI(app, (path) => this.canRead(path));
+    // Search filters and counts whole pages of files, so it must not see excluded ones.
+    this.searchFacade = new SearchFacade(readableApp(app, this));
 
     // Initialize input validator with plugin settings or defaults
     const validationSettings: Partial<ValidationConfig> = plugin?.settings?.validation ?? {};
@@ -118,6 +120,20 @@ export class ObsidianAPI {
   // Getter to access the ignore manager so graph traversal can honor exclusions
   getIgnoreManager(): MCPIgnoreManager | undefined {
     return this.ignoreManager;
+  }
+
+  /**
+   * Whether agents may see this path at all. For code that reads many files
+   * through Obsidian or another plugin and so never passes a path to a
+   * validated operation. SecureObsidianAPI applies every path rule here.
+   */
+  canRead(path: string): boolean {
+    return !this.ignoreManager?.isExcluded(path);
+  }
+
+  /** Whether any rule could make canRead() refuse a path. */
+  hasPathRules(): boolean {
+    return !!this.ignoreManager?.getEnabled() && this.ignoreManager.getStats().patternCount > 0;
   }
 
   // Server info

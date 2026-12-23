@@ -321,6 +321,37 @@ export class SecureObsidianAPI extends ObsidianAPI {
 
 	// Bases
 
+	canRead(path: string): boolean {
+		return this.security.canRead(path);
+	}
+
+	hasPathRules(): boolean {
+		return super.hasPathRules() || this.security.hasPathSettings();
+	}
+
+	// Bases. The base file is checked here; canRead() filters the notes it matches.
+
+	private async validateBaseRead(path: string, method: string): Promise<string> {
+		const validated = await this.security.validateOperation({
+			type: OperationType.READ,
+			path,
+			context: { method }
+		});
+		return validated.path!;
+	}
+
+	async readBase(path: string): ReturnType<ObsidianAPI['readBase']> {
+		return super.readBase(await this.validateBaseRead(path, 'readBase'));
+	}
+
+	async queryBase(path: string, viewName?: string): ReturnType<ObsidianAPI['queryBase']> {
+		return super.queryBase(await this.validateBaseRead(path, 'queryBase'), viewName);
+	}
+
+	async exportBase(path: string, format: 'csv' | 'json' | 'markdown', viewName?: string): Promise<string> {
+		return super.exportBase(await this.validateBaseRead(path, 'exportBase'), format, viewName);
+	}
+
 	/**
 	 * Routes base creation through the security layer.
 	 *

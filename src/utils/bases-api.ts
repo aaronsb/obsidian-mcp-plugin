@@ -21,7 +21,11 @@ export class BasesAPI {
   private expressionEvaluator: ExpressionEvaluator;
   private formulaEngine: FormulaEngine;
 
-  constructor(app: App) {
+  /**
+   * @param canRead - Whether agents may see a path. Every note and base read
+   *   here goes through it, because the vault itself knows nothing of exclusions.
+   */
+  constructor(app: App, private canRead: (path: string) => boolean) {
     this.app = app;
     this.expressionEvaluator = new ExpressionEvaluator(app);
     this.formulaEngine = new FormulaEngine(app);
@@ -32,7 +36,7 @@ export class BasesAPI {
    */
   async listBases(): Promise<Array<{ path: string; name: string; views: string[] }>> {
     const bases: Array<{ path: string; name: string; views: string[] }> = [];
-    const files = this.app.vault.getFiles();
+    const files = this.app.vault.getFiles().filter(file => this.canRead(file.path));
 
     for (const file of files) {
       if (file.extension === 'base') {
@@ -59,7 +63,7 @@ export class BasesAPI {
    */
   async readBase(path: string): Promise<BaseYAML> {
     const file = this.app.vault.getAbstractFileByPath(path);
-    if (!file || !(file instanceof TFile) || file.extension !== 'base') {
+    if (!file || !(file instanceof TFile) || file.extension !== 'base' || !this.canRead(file.path)) {
       throw new Error(`Base file not found: ${path}`);
     }
 
@@ -105,8 +109,8 @@ export class BasesAPI {
       view = baseConfig.views[0];
     }
 
-    // Get all markdown files in the vault
-    const files = this.app.vault.getMarkdownFiles();
+    // Get all markdown files the agent may read
+    const files = this.app.vault.getMarkdownFiles().filter(file => this.canRead(file.path));
     let notes: EvaluatedNote[] = [];
 
     // Process each file

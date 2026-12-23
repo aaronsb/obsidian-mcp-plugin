@@ -398,6 +398,24 @@ export class VaultSecurityManager {
 	}
 
 	/**
+	 * Whether a read of this vault path would pass the path rules, for filtering
+	 * many files at once. Nothing is logged. The path must come from the vault
+	 * index, because it is not normalized or resolved here.
+	 */
+	canRead(path: string): boolean {
+		return this.settings.permissions.read
+			&& !this.isPathBlocked(path, true)
+			&& this.isPathAllowed(path)
+			&& (!this.settings.sandboxMode || this.isInSandbox(path, this.settings.sandboxMode));
+	}
+
+	/** Whether the settings, apart from .mcpignore, restrict which paths can be read. */
+	hasPathSettings(): boolean {
+		const { blockedPaths, allowedPaths, sandboxMode } = this.settings;
+		return !!blockedPaths?.length || !!allowedPaths?.length || !!sandboxMode;
+	}
+
+	/**
 	 * Checks if a path is in the blocked list
 	 */
 	private isPathBlocked(path: string, quiet = false): boolean {
