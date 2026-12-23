@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `bases.list`, `bases.read`, `bases.query` and `bases.view` now return readable output instead of raw JSON under a "Formatter error" line ([#391](https://github.com/aaronsb/obsidian-mcp-plugin/issues/391)).
 - `MCPHttpServer.stop()` now releases its session-manager timer and connection-pool resources even when the server was constructed but never started, fixing the leaked intervals reported in [#352](https://github.com/aaronsb/obsidian-mcp-plugin/issues/352).
 
 ### Changed
