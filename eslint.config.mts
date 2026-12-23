@@ -44,8 +44,6 @@ export default tseslint.config(
 			"@typescript-eslint/no-require-imports": "error",
 		},
 	},
-	// builtin-modules is build-tooling only (esbuild.config.mjs), not plugin code.
-	//
 	// obsidianmd >= 0.3.0 wires its typed plugin rules into the hybrid recommended
 	// config without a `**/*.ts` files scope, so ESLint also tries to run them on
 	// package.json (which uses the JSON language and has no parser services). The

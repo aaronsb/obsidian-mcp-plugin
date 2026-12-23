@@ -2,9 +2,11 @@
  * The YAML bridge must keep reading `.base` files and frontmatter the way
  * js-yaml did before the move to `yaml` (#174).
  *
- * fixtures/base-corpus.expected.json holds what js-yaml 4.3.2 returned for each
- * document in the corpus, saved when the package was dropped. A document added
- * to the corpus needs its expected value written by hand.
+ * fixtures/base-corpus.expected.json holds what js-yaml 4.3.2 returned for
+ * BASE_DOCS and the first frontmatter sample, saved when the package was dropped.
+ * A document added to BASE_DOCS needs its expected value written by hand. Dates
+ * and the empty document have tests of their own, because js-yaml's results for
+ * them do not fit in JSON.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
