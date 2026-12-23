@@ -11,6 +11,7 @@ import {
   summaryFooter,
   joinLines
 } from './utils';
+import { BaseQueryResult, BaseYAML, ViewConfig } from '../types/bases-yaml';
 
 /**
  * Format dataview.query response
@@ -475,51 +476,53 @@ export function formatDataviewMetadata(response: DataviewMetadataResponse): stri
   return joinLines(lines);
 }
 
-/**
- * Format bases.query response
- */
-interface BasesQueryResult {
-  title?: string;
-  name?: string;
-  path?: string;
-  [key: string]: unknown;
+function displayValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value) ?? '';
 }
 
-export interface BasesQueryResponse {
-  basePath: string;
-  results: BasesQueryResult[];
-  totalCount: number;
+function viewLabel(view: ViewConfig): string {
+  return `${view.name} (${view.type})`;
 }
+
+/**
+ * Format bases.query and bases.view responses
+ */
+export type BasesQueryResponse = BaseQueryResult;
 
 export function formatBasesQuery(response: BasesQueryResponse): string {
   const lines: string[] = [];
 
-  lines.push(header(1, `Base: ${response.basePath}`));
+  lines.push(header(1, 'Base Results'));
   lines.push('');
-  lines.push(property('Results', response.totalCount.toString(), 0));
+  if (response.view) {
+    lines.push(property('View', viewLabel(response.view), 0));
+  }
+  lines.push(property('Results', response.total, 0));
   lines.push('');
 
-  if (response.results.length === 0) {
+  if (response.notes.length === 0) {
     lines.push('No matching entries found.');
     lines.push(summaryFooter());
     return joinLines(lines);
   }
 
-  // Format as simple list
-  response.results.slice(0, 20).forEach((result, i) => {
-    const title = result.title || result.name || result.path || `Entry ${i + 1}`;
-    lines.push(`${i + 1}. **${title}**`);
+  response.notes.slice(0, 20).forEach((note, i) => {
+    lines.push(`${i + 1}. **${note.name}**`);
+    lines.push(property('path', note.path));
 
-    // Show a few properties
-    const props = Object.keys(result).filter(k => !['title', 'name', 'path'].includes(k)).slice(0, 3);
-    props.forEach(prop => {
-      lines.push(property(prop, truncate(String(result[prop]), 40), 1));
+    // `properties` repeats the file metadata as `file.*`, the path is enough here
+    const props = Object.keys(note.properties).filter(k => !k.startsWith('file.'));
+    props.slice(0, 5).forEach(prop => {
+      lines.push(property(prop, truncate(displayValue(note.properties[prop]), 40)));
     });
+    if (props.length > 5) {
+      lines.push(`   ... and ${props.length - 5} more properties`);
+    }
     lines.push('');
   });
 
-  if (response.results.length > 20) {
-    lines.push(`... and ${response.results.length - 20} more entries`);
+  if (response.notes.length > 20) {
+    lines.push(`... and ${response.notes.length - 20} more entries`);
   }
 
   lines.push(divider());
@@ -532,21 +535,14 @@ export function formatBasesQuery(response: BasesQueryResponse): string {
 /**
  * Format bases.list response
  */
-export interface BasesListResponse {
-  bases: string[];
-  count?: number;
-}
+export type BasesListResponse = Array<{ path: string; name: string; views: string[] }>;
 
-export function formatBasesList(response: BasesListResponse | string[]): string {
+export function formatBasesList(bases: BasesListResponse): string {
   const lines: string[] = [];
-
-  // Handle both array and object response
-  const bases = Array.isArray(response) ? response : response.bases;
-  const count = Array.isArray(response) ? response.length : (response.count ?? response.bases.length);
 
   lines.push(header(1, 'Available Bases'));
   lines.push('');
-  lines.push(`Found ${count} base file${count !== 1 ? 's' : ''}`);
+  lines.push(`Found ${bases.length} base file${bases.length !== 1 ? 's' : ''}`);
   lines.push('');
 
   if (bases.length === 0) {
@@ -558,9 +554,11 @@ export function formatBasesList(response: BasesListResponse | string[]): string 
   }
 
   bases.slice(0, 30).forEach((base, i) => {
-    const name = base.split('/').pop() || base;
-    lines.push(`${i + 1}. ${name}`);
-    lines.push(`   ${base}`);
+    lines.push(`${i + 1}. ${base.name}`);
+    lines.push(`   ${base.path}`);
+    if (base.views.length > 0) {
+      lines.push(property('Views', base.views.join(', ')));
+    }
   });
 
   if (bases.length > 30) {
@@ -577,59 +575,43 @@ export function formatBasesList(response: BasesListResponse | string[]): string 
 }
 
 /**
- * Format bases.read response
+ * Format bases.read response. An empty .base file has none of these fields.
  */
-export interface BasesReadResponse {
-  path: string;
-  config: {
-    name?: string;
-    source?: string;
-    properties?: Record<string, unknown>;
-    views?: unknown[];
-  };
-  raw?: string;
-}
+export type BasesReadResponse = Partial<BaseYAML>;
 
 export function formatBasesRead(response: BasesReadResponse): string {
   const lines: string[] = [];
 
-  const fileName = response.path.split('/').pop() || response.path;
-  lines.push(header(1, `Base: ${fileName}`));
-  lines.push('');
-  lines.push(property('Path', response.path, 0));
-
-  if (response.config.name) {
-    lines.push(property('Name', response.config.name, 0));
-  }
-  if (response.config.source) {
-    lines.push(property('Source', response.config.source, 0));
-  }
+  lines.push(header(1, 'Base Configuration'));
   lines.push('');
 
-  // Show properties
-  if (response.config.properties && Object.keys(response.config.properties).length > 0) {
-    lines.push(header(2, 'Properties'));
-    Object.entries(response.config.properties).slice(0, 10).forEach(([key, value]) => {
-      let displayValue: string;
-      if (value === null || value === undefined) {
-        displayValue = String(value);
-      } else if (typeof value === 'object') {
-        displayValue = JSON.stringify(value);
-      } else {
-        const primitive = value as string | number | boolean | bigint | symbol;
-        displayValue = String(primitive);
-      }
-      lines.push(property(key, truncate(displayValue, 50), 0));
+  if (response.filters) {
+    lines.push(property('Filters', displayValue(response.filters), 0));
+    lines.push('');
+  }
+
+  if (response.formulas && Object.keys(response.formulas).length > 0) {
+    lines.push(header(2, 'Formulas'));
+    Object.entries(response.formulas).forEach(([name, formula]) => {
+      lines.push(property(name, formula, 0));
     });
-    if (Object.keys(response.config.properties).length > 10) {
-      lines.push(`... and ${Object.keys(response.config.properties).length - 10} more properties`);
+    lines.push('');
+  }
+
+  if (response.properties && Object.keys(response.properties).length > 0) {
+    lines.push(header(2, 'Properties'));
+    Object.entries(response.properties).slice(0, 10).forEach(([key, value]) => {
+      lines.push(property(key, truncate(displayValue(value), 50), 0));
+    });
+    if (Object.keys(response.properties).length > 10) {
+      lines.push(`... and ${Object.keys(response.properties).length - 10} more properties`);
     }
     lines.push('');
   }
 
-  // Show views count
-  if (response.config.views && response.config.views.length > 0) {
-    lines.push(property('Views', response.config.views.length.toString(), 0));
+  if (response.views && response.views.length > 0) {
+    lines.push(header(2, 'Views'));
+    response.views.forEach(view => lines.push(`- ${viewLabel(view)}`));
   }
 
   lines.push(divider());
