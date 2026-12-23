@@ -70,6 +70,10 @@ describe('MCP session re-initialization signal (ADR-106 / #190 / #128)', () => {
     server = new MCPHttpServer(mockApp, 3001);
   });
 
+  afterEach(async () => {
+    await server.stop();
+  });
+
   test('evicted session + non-initialize request → HTTP 404 with Mcp-Session-Id echoed (spec §3)', async () => {
     const res = makeRes();
     const staleSession = 'stale-session-id-1234';
