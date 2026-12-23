@@ -83,10 +83,16 @@ interface ParsedQuery {
   isRegex?: boolean;
   regex?: RegExp;
   isOr?: boolean;
-  orTerms?: string[];
+  /** One entry per operand; every part of an operand must match */
+  orTerms?: string[][];
   isAnd?: boolean;
   andTerms?: string[];
+  /** Set for a query with quoted phrases: the words outside them ('' if none) */
+  rankWords?: string;
 }
+
+/** Where a term may match */
+type MatchStrategy = NonNullable<SearchFacadeOptions['strategy']>;
 
 /**
  * SearchFacade - Unified search interface composing multiple search strategies
@@ -131,8 +137,13 @@ export class SearchFacade {
       results = await this.operatorSearch(parsed, {
         includeSnippets,
         snippetLength,
-        includeMetadata
+        includeMetadata,
+        strategy
       });
+
+      if (parsed.rankWords !== undefined) {
+        results = await this.scorePhraseResults(results, parsed.rankWords, strategy);
+      }
 
       // Apply ranking as post-process if explicitly requested
       if (ranked === true) {
@@ -234,44 +245,87 @@ export class SearchFacade {
 
     // Check for operators
     if (trimmed.startsWith('file:')) {
-      return { type: 'operator', operator: 'file', term: trimmed.substring(5).trim(), originalQuery: query };
+      return { type: 'operator', operator: 'file', term: this.unquote(trimmed.substring(5)), originalQuery: query };
     }
     if (trimmed.startsWith('path:')) {
-      return { type: 'operator', operator: 'path', term: trimmed.substring(5).trim(), originalQuery: query };
+      return { type: 'operator', operator: 'path', term: this.unquote(trimmed.substring(5)), originalQuery: query };
     }
     if (trimmed.startsWith('content:')) {
-      return { type: 'operator', operator: 'content', term: trimmed.substring(8).trim(), originalQuery: query };
+      return { type: 'operator', operator: 'content', term: this.unquote(trimmed.substring(8)), originalQuery: query };
     }
     if (trimmed.startsWith('tag:')) {
-      return { type: 'operator', operator: 'tag', term: trimmed.substring(4).trim(), originalQuery: query };
+      return { type: 'operator', operator: 'tag', term: this.unquote(trimmed.substring(4)), originalQuery: query };
     }
 
-    // Check for AND operator
-    if (trimmed.includes(' AND ')) {
-      const andTerms = this.splitPreservingQuotes(trimmed, ' AND ');
+    // Check for AND operator. A single operand means the only AND is inside quotes.
+    const andOperands = this.splitPreservingQuotes(trimmed, ' AND ');
+    if (andOperands.length > 1) {
       return {
         type: 'operator',
         term: trimmed,
         originalQuery: query,
         isAnd: true,
-        andTerms
+        andTerms: andOperands.flatMap(operand => this.operandParts(operand))
       };
     }
 
     // Check for OR operator
-    if (trimmed.includes(' OR ')) {
-      const orTerms = this.splitPreservingQuotes(trimmed, ' OR ');
+    const orOperands = this.splitPreservingQuotes(trimmed, ' OR ');
+    if (orOperands.length > 1) {
       return {
         type: 'operator',
         term: trimmed,
         originalQuery: query,
         isOr: true,
-        orTerms
+        orTerms: orOperands.map(operand => this.operandParts(operand)).filter(parts => parts.length > 0)
+      };
+    }
+
+    // Quoted phrases are required; words outside the quotes only rank the matches,
+    // as they do in an unquoted query.
+    const { phrases, rest } = this.extractPhrases(trimmed);
+    if (phrases.length > 0) {
+      return {
+        type: 'operator',
+        term: phrases.join(' '),
+        originalQuery: query,
+        isAnd: true,
+        andTerms: phrases,
+        rankWords: rest
       };
     }
 
     // Natural language query - route to advanced search
     return { type: 'natural', term: trimmed, originalQuery: query };
+  }
+
+  /**
+   * Take the quoted phrases out of a query. A quote directly after a letter or
+   * digit does not open a phrase, so inch marks (5" pipe) stay ordinary text.
+   */
+  private extractPhrases(query: string): { phrases: string[]; rest: string } {
+    const phrases: string[] = [];
+    const rest = query.replace(/(^|[^\p{L}\p{N}])"([^"]+)"/gu, (match: string, before: string, phrase: string) => {
+      if (!phrase.trim()) return match;
+      phrases.push(phrase.trim());
+      return `${before} `;
+    });
+    return { phrases, rest: rest.trim() };
+  }
+
+  /**
+   * The parts of an AND/OR operand that must all match: each quoted phrase, and
+   * the remaining text as one literal string.
+   */
+  private operandParts(operand: string): string[] {
+    const { phrases, rest } = this.extractPhrases(operand);
+    return [...phrases, rest.replace(/^"|"$/g, '').trim()].filter(part => part.length > 0);
+  }
+
+  /** Remove the quotes from an operator value that is one quoted phrase */
+  private unquote(value: string): string {
+    const trimmed = value.trim();
+    return /^"([^"]*\S[^"]*)"$/.exec(trimmed)?.[1].trim() ?? trimmed;
   }
 
   /**
@@ -312,7 +366,7 @@ export class SearchFacade {
    */
   private async operatorSearch(
     parsed: ParsedQuery,
-    options: { includeSnippets: boolean; snippetLength: number; includeMetadata: boolean }
+    options: { includeSnippets: boolean; snippetLength: number; includeMetadata: boolean; strategy: MatchStrategy }
   ): Promise<UnifiedSearchResult[]> {
     const files = this.app.vault.getFiles();
     const results: UnifiedSearchResult[] = [];
@@ -333,7 +387,7 @@ export class SearchFacade {
   private async matchFile(
     file: TFile,
     parsed: ParsedQuery,
-    options: { includeSnippets: boolean; snippetLength: number; includeMetadata: boolean }
+    options: { includeSnippets: boolean; snippetLength: number; includeMetadata: boolean; strategy: MatchStrategy }
   ): Promise<UnifiedSearchResult | null> {
     const termLower = parsed.term.toLowerCase();
     let score = 0;
@@ -469,112 +523,109 @@ export class SearchFacade {
   }
 
   /**
+   * Score phrase matches: a filename match above a content match, plus the
+   * ranked-search score for any words outside the quotes.
+   */
+  private async scorePhraseResults(
+    results: UnifiedSearchResult[],
+    rankWords: string,
+    strategy: MatchStrategy
+  ): Promise<UnifiedSearchResult[]> {
+    const wordScores = new Map<string, number>();
+    if (rankWords && results.length > 0) {
+      const ranked = await this.advancedSearch.search(rankWords, {
+        strategy: strategy === 'auto' ? 'combined' : strategy,
+        maxResults: Infinity,
+        includeMetadata: false
+      });
+      ranked.forEach(r => wordScores.set(r.path, r.score));
+    }
+
+    return results.map(result => ({
+      ...result,
+      score: (result.matches?.filename ? 1.5 : 1.0) + (wordScores.get(result.path) ?? 0)
+    }));
+  }
+
+  /**
+   * Find which of the terms occur in a file, in the places the strategy allows
+   */
+  private async findTerms(
+    file: TFile,
+    terms: string[],
+    options: { includeSnippets: boolean; snippetLength: number; strategy: MatchStrategy }
+  ): Promise<{ found: Set<string>; snippet?: UnifiedSearchResult['snippet']; matchDetails: NonNullable<UnifiedSearchResult['matches']> }> {
+    const found = new Set<string>();
+    const matchDetails: NonNullable<UnifiedSearchResult['matches']> = {};
+    let snippet: UnifiedSearchResult['snippet'] | undefined;
+
+    if (options.strategy !== 'content') {
+      const basename = file.basename.toLowerCase();
+      const name = file.name.toLowerCase();
+      for (const term of terms) {
+        const termLower = term.toLowerCase();
+        // The extension only counts when the term spells it out, so that "md"
+        // does not match every note.
+        if (basename.includes(termLower) || (termLower.includes('.') && name.includes(termLower))) {
+          found.add(term);
+          matchDetails.filename = true;
+        }
+      }
+    }
+
+    if (options.strategy !== 'filename' && this.isTextFile(file)) {
+      let content = '';
+      try {
+        content = await this.app.vault.read(file);
+      } catch (e) {
+        Debug.warn(`Error reading file ${file.path}:`, e);
+      }
+      const contentLower = content.toLowerCase();
+      for (const term of terms) {
+        if (contentLower.includes(term.toLowerCase())) {
+          found.add(term);
+          matchDetails.content = true;
+          if (options.includeSnippets && !snippet) {
+            snippet = this.extractSnippet(content, term, options.snippetLength);
+          }
+        }
+      }
+    }
+
+    return { found, snippet, matchDetails };
+  }
+
+  /**
    * Check if ALL terms match (AND logic)
    */
   private async checkAndMatch(
     file: TFile,
     terms: string[],
-    options: { includeSnippets: boolean; snippetLength: number }
+    options: { includeSnippets: boolean; snippetLength: number; strategy: MatchStrategy }
   ): Promise<{ matches: boolean; score: number; snippet?: UnifiedSearchResult['snippet']; matchDetails: UnifiedSearchResult['matches'] }> {
-    let content: string | null = null;
-    let matchCount = 0;
-    let snippet: UnifiedSearchResult['snippet'] | undefined;
-    const matchDetails: UnifiedSearchResult['matches'] = {};
-
-    for (const term of terms) {
-      const termLower = term.toLowerCase().replace(/^"|"$/g, ''); // Remove quotes
-      let termMatches = false;
-
-      // Check filename
-      if (file.basename.toLowerCase().includes(termLower)) {
-        termMatches = true;
-        matchDetails.filename = true;
-      }
-
-      // Check content
-      if (!termMatches && this.isTextFile(file)) {
-        if (content === null) {
-          try {
-            content = await this.app.vault.read(file);
-          } catch {
-            content = '';
-          }
-        }
-        if (content.toLowerCase().includes(termLower)) {
-          termMatches = true;
-          matchDetails.content = true;
-          if (options.includeSnippets && !snippet) {
-            snippet = this.extractSnippet(content, term, options.snippetLength);
-          }
-        }
-      }
-
-      if (termMatches) {
-        matchCount++;
-      } else {
-        // AND requires ALL terms to match
-        return { matches: false, score: 0, matchDetails: {} };
-      }
+    const { found, snippet, matchDetails } = await this.findTerms(file, terms, options);
+    if (terms.length === 0 || !terms.every(term => found.has(term))) {
+      return { matches: false, score: 0, matchDetails: {} };
     }
-
-    // All terms matched - score based on match count
-    const score = matchCount / terms.length;
-    return { matches: true, score, snippet, matchDetails };
+    return { matches: true, score: 1, snippet, matchDetails };
   }
 
   /**
-   * Check if ANY term matches (OR logic) with scoring for multiple matches
+   * Check if ANY operand matches (OR logic) with scoring for multiple matches
    */
   private async checkOrMatch(
     file: TFile,
-    terms: string[],
-    options: { includeSnippets: boolean; snippetLength: number }
+    operands: string[][],
+    options: { includeSnippets: boolean; snippetLength: number; strategy: MatchStrategy }
   ): Promise<{ matches: boolean; score: number; snippet?: UnifiedSearchResult['snippet']; matchDetails: UnifiedSearchResult['matches'] }> {
-    let content: string | null = null;
-    let matchCount = 0;
-    let snippet: UnifiedSearchResult['snippet'] | undefined;
-    const matchDetails: UnifiedSearchResult['matches'] = {};
-
-    for (const term of terms) {
-      const termLower = term.toLowerCase().replace(/^"|"$/g, '');
-      let termMatches = false;
-
-      // Check filename
-      if (file.basename.toLowerCase().includes(termLower)) {
-        termMatches = true;
-        matchDetails.filename = true;
-      }
-
-      // Check content
-      if (this.isTextFile(file)) {
-        if (content === null) {
-          try {
-            content = await this.app.vault.read(file);
-          } catch {
-            content = '';
-          }
-        }
-        if (content.toLowerCase().includes(termLower)) {
-          termMatches = true;
-          matchDetails.content = true;
-          if (options.includeSnippets && !snippet) {
-            snippet = this.extractSnippet(content, term, options.snippetLength);
-          }
-        }
-      }
-
-      if (termMatches) {
-        matchCount++;
-      }
-    }
-
+    const { found, snippet, matchDetails } = await this.findTerms(file, operands.flat(), options);
+    const matchCount = operands.filter(parts => parts.every(part => found.has(part))).length;
     if (matchCount === 0) {
       return { matches: false, score: 0, matchDetails: {} };
     }
 
-    // Score based on how many OR terms matched (more = better)
-    const score = matchCount / terms.length;
-    return { matches: true, score, snippet, matchDetails };
+    // Score based on how many OR operands matched (more = better)
+    return { matches: true, score: matchCount / operands.length, snippet, matchDetails };
   }
 
   /**
