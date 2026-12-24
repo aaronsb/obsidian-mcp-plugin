@@ -123,5 +123,5 @@ on the list and `tags.map(...)`.
 
 A `.base` file can still make Obsidian slow or unresponsive, for example with a
 `match()` pattern that takes very long, or formulas that repeat each other's
-results. That is accepted: it runs no code and changes nothing, and removing
-`match()` would break ordinary filters.
+results. This is left as it is for now: it runs no code and changes nothing, and
+removing `match()` would break ordinary filters.
