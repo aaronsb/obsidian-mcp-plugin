@@ -1,6 +1,6 @@
 import { ObsidianAPI } from '../utils/obsidian-api';
 import { GraphTraversal, GraphTraversalOptions, GraphNode } from '../utils/graph-traversal';
-import { App, TFile } from 'obsidian';
+import { App, TFile, getAllTags } from 'obsidian';
 
 /**
  * Graph search parameters
@@ -157,14 +157,25 @@ export class GraphSearchTool {
     };
 
     // Add filters if specified
+    const filters: Array<(node: GraphNode) => boolean> = [];
     if (params.fileFilter) {
       const regex = new RegExp(params.fileFilter);
-      options.nodeFilter = (node: GraphNode) => regex.test(node.path);
+      filters.push(node => regex.test(node.path));
     }
 
-    if (params.folderFilter) {
-      options.nodeFilter = (node: GraphNode) => node.path.startsWith(params.folderFilter!);
+    const folder = params.folderFilter?.replace(/^\/+|\/+$/g, '');
+    if (folder) {
+      filters.push(node => node.path.startsWith(`${folder}/`));
     }
+
+    if (params.tagFilter?.length) {
+      const wanted = params.tagFilter.map(tag => `#${tag.replace(/^#/, '').toLowerCase()}`);
+      filters.push(node => {
+        const tags = ((node.metadata && getAllTags(node.metadata)) || []).map(tag => tag.toLowerCase());
+        return tags.some(tag => wanted.some(w => tag === w || tag.startsWith(`${w}/`)));
+      });
+    }
+    options.nodeFilter = node => filters.every(filter => filter(node));
 
     const result = this.graphTraversal.breadthFirstTraversal(params.sourcePath, options);
     
