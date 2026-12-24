@@ -274,6 +274,11 @@ export class MCPServerPool extends EventEmitter {
 
     // Call tool handler
     server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+      try {
+        await this.plugin?.ignoreManager?.prepareForRequest();
+      } catch (error) {
+        return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true };
+      }
       const { name, arguments: args } = request.params;
       Debug.log(`🔧 [Session ${sessionId}] Executing tool: ${name}`, args);
 
@@ -350,6 +355,7 @@ export class MCPServerPool extends EventEmitter {
 
     // Read resource handler
     server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+      await this.plugin?.ignoreManager?.prepareForRequest();
       const { uri } = request.params;
       Debug.log(`📖 [Session ${sessionId}] Reading resource: ${uri}`);
 
