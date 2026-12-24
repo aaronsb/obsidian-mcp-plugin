@@ -833,6 +833,27 @@ export class ObsidianAPI {
       }
     }
     
+    // A list, map or text block goes on below the field's own line
+    let fieldEnd = fieldLineIndex + 1;
+    if (fieldLineIndex !== -1) {
+      for (let i = fieldEnd; i < frontmatterEnd && /^(\s|-\s|$)/.test(lines[i]); i++) {
+        if (lines[i].trim() !== '') fieldEnd = i + 1;
+      }
+    }
+
+    if (fieldEnd > fieldLineIndex + 1 && operation !== 'replace') {
+      const listItem = /^(\s*)-\s/.exec(lines[fieldLineIndex + 1]);
+      if (!listItem) {
+        throw new Error(`Frontmatter field '${field}' is not a list or a single line; use operation='replace' to change it.`);
+      }
+      const items = patchContent.split('\n')
+        .map(item => item.trim().replace(/^-\s+/, ''))
+        .filter(item => item !== '')
+        .map(item => `${listItem[1]}- ${item}`);
+      lines.splice(operation === 'append' ? fieldEnd : fieldLineIndex + 1, 0, ...items);
+      return lines.join('\n');
+    }
+
     switch (operation) {
       case 'append':
         if (fieldLineIndex !== -1) {
@@ -852,7 +873,7 @@ export class ObsidianAPI {
         break;
       case 'replace':
         if (fieldLineIndex !== -1) {
-          lines[fieldLineIndex] = `${field}: ${patchContent}`;
+          lines.splice(fieldLineIndex, fieldEnd - fieldLineIndex, `${field}: ${patchContent}`);
         } else {
           lines.splice(frontmatterEnd, 0, `${field}: ${patchContent}`);
         }
