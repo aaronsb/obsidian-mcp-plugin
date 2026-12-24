@@ -541,8 +541,10 @@ bare count is context.
 exploitable vector: arbitrary JS from a synced/shared `.base`) is **removed**
 per **ADR-201**, implemented in #180 (PR #185 corpus/baseline, PR #186
 expression-eval swap). The evaluator now parses with `expression-eval` (jsep
-grammar, no globals) plus a tested `constructor`/`__proto__`/`prototype`/
-`this` denylist; a differential corpus proves behavioural parity.
+grammar, no globals), and `restrict()` in `expression-evaluator.ts` limits the
+parsed expression first: calls only to listed names, computed keys checked once
+as plain values. A denylist of member names alone was not enough; it was
+bypassed until that change. A differential corpus proves behavioural parity.
 
 Caveat for future scans: `grep "new Function" main.js` is **not** zero by
 design. The residual occurrences are transitive-dependency codegen — ajv

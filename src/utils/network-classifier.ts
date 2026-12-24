@@ -33,7 +33,7 @@ const WILDCARD_ALIASES = new Set(['0.0.0.0', '::']);
 // arbitrary hostnames that happen to start with "127." (e.g. 127.evil.com).
 const LOOPBACK_IPV4_RE = /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase();
   if (LOOPBACK_ALIASES.has(h)) return true;
   return LOOPBACK_IPV4_RE.test(h);

@@ -142,6 +142,32 @@ describe('authorizeRequest', () => {
     });
   });
 
+  describe('requests from websites', () => {
+    const open = [{ authDisabled: true, apiKey: KEY }, { apiKey: '' }];
+    it.each([
+      'https://evil.example', 'http://evil.example:3001', 'http://localhost.evil.example', 'http://127.evil.example',
+      'http://192.168.1.20', 'http://localhost.example', 'http://evillocalhost', 'null', '',
+    ])('refuses origin %j when no key is checked', (origin) => {
+      for (const settings of open) {
+        for (const method of ['GET', 'POST', 'DELETE']) {
+          expect(authorizeRequest({ method, origin, ...settings })).toMatchObject({ allow: false, status: 403, reason: 'website' });
+        }
+      }
+    });
+
+    it.each([
+      undefined, 'http://localhost:6274', 'http://127.0.0.1:6274', 'http://[::1]:6274', 'http://tauri.localhost', 'app://obsidian.md', 'vscode-webview://abc',
+    ])('accepts origin %j', (origin) => {
+      for (const settings of open) expect(authorizeRequest({ method: 'POST', origin, ...settings }).allow).toBe(true);
+    });
+
+    it('lets the API key decide when one is checked', () => {
+      const request = { method: 'POST', origin: 'https://client.example', apiKey: KEY };
+      expect(authorizeRequest({ ...request, authHeader: `Bearer ${KEY}` }).allow).toBe(true);
+      expect(authorizeRequest(request)).toMatchObject({ allow: false, status: 401 });
+    });
+  });
+
   /**
    * data.json is hand-editable and loadData() returns it verbatim, so the
    * booleans that gate security have to be normalised on load. Without that, the

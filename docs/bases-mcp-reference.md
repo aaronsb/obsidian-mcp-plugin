@@ -285,7 +285,7 @@ filters:
   
 formulas:
   pages_left: 'total_pages - pages_read'
-  percent_complete: '(pages_read / total_pages * 100).round() + "%"'
+  percent_complete: 'round(pages_read / total_pages * 100) + "%"'
   
 views:
   - type: table
@@ -337,11 +337,13 @@ views:
 - `date(string)` - Parse date string
 - `now()` - Current date/time
 - `today()` - Current date (no time)
-- `if(condition, true_result, false_result)`
-- `link(path, display?)` - Create link
-- `file(path)` - Get file object
+- `iff(condition, true_result, false_result)` - Also available as `choice(...)`
+- `min(...values)`, `max(...values)`, `abs(number)`, `round(number, digits?)`
 - `list(element)` - Convert to list
 - `number(value)` - Convert to number
+- `string(value)` - Convert to text
+
+Expressions can call only these functions and the methods below, with a few related ones such as `slice` and `indexOf`. Any other call makes the whole expression `false`. A `.base` file can come from someone else, so it must not be able to run code.
 
 ### String Functions
 - `string.contains(value)`
@@ -352,15 +354,11 @@ views:
 - `string.replace(pattern, replacement)`
 
 ### Number Functions
-- `number.round(digits?)`
 - `number.toFixed(precision)`
-- `number.abs()`
 
 ### Date Functions
-- `date.format(format_string)`
-- `date.date()` - Get date portion
-- `date.time()` - Get time portion
-- `date.relative()` - Human-readable relative time
+- `date.getFullYear()`, `date.getMonth()` (0 to 11), `date.getDate()`
+- `date.toISOString()`, `date.toLocaleDateString()`
 
 ### List Functions
 - `list.contains(value)`

@@ -5,59 +5,124 @@ import { Debug } from './debug';
 import { BasesReference } from './bases-reference';
 
 /**
- * Member names that bridge from a plain value to the `Function` constructor
- * (`x.constructor.constructor("…")()`) or the prototype chain. expression-eval
- * 5.x already blocks `constructor`/`__proto__` internally; this denylist is
- * defense-in-depth that (a) also covers `prototype`, (b) covers the computed
- * form `x["constructor"]`, and (c) does not silently weaken if the pinned
- * library's internal list changes. ADR-201's "explicit, tested no-globals
- * safety property" lives here, not in a transitive dependency.
+ * What keeps a `.base` expression from running arbitrary JavaScript (ADR-201).
+ *
+ * expression-eval has no access to globals, but on its own it reads any member
+ * and calls any function it finds, and every JavaScript value leads to the
+ * `Function` constructor. Its own check of member names can be deceived: it
+ * converts a computed key to text twice, and an object can answer differently
+ * each time. So the tree is restricted before the library sees it:
+ *
+ * - Only the functions and methods listed here can be called, by name. Nothing
+ *   listed can change a value, bind another function, or make one from text.
+ *   sort() and reverse() would change the list they are called on, which can
+ *   belong to Obsidian's metadata cache, so they are replaced by versions that
+ *   return a new list.
+ * - Names that lead to a prototype or a constructor cannot be read.
+ * - A computed key goes through {@link memberKey}, once, before the library uses it.
+ * - Node types that are not handled here are refused.
  */
-const FORBIDDEN_MEMBERS = new Set(['constructor', '__proto__', 'prototype']);
+const FORBIDDEN_MEMBERS = new Set([
+  'constructor', '__proto__', 'prototype',
+  '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__',
+]);
 
-/** Minimal structural view of the jsep AST nodes we need to walk. */
+const GLOBAL_FUNCTIONS = new Set([
+  'date', 'now', 'today', 'number', 'string', 'iff', 'choice', 'min', 'max', 'abs', 'round', 'list',
+]);
+
+const METHODS = new Set([
+  // file
+  'hasTag', 'inFolder', 'hasLink', 'hasProperty',
+  // Text and lists. contains, first, last and unique are Obsidian's own additions.
+  'contains', 'includes', 'indexOf', 'lastIndexOf', 'at', 'slice', 'concat', 'toString',
+  'startsWith', 'endsWith', 'toLowerCase', 'toUpperCase', 'trim', 'trimStart', 'trimEnd', 'split', 'replace',
+  'replaceAll', 'match', 'search', 'substring', 'substr', 'charAt', 'charCodeAt', 'codePointAt', 'padStart', 'padEnd',
+  'repeat', 'normalize', 'trimLeft', 'trimRight', 'toLocaleLowerCase', 'toLocaleUpperCase', 'localeCompare',
+  'join', 'flat', 'first', 'last', 'unique',
+  // Numbers
+  'toFixed', 'toPrecision', 'toExponential', 'toLocaleString',
+  // Dates
+  'getTime', 'valueOf', 'getFullYear', 'getMonth', 'getDate', 'getDay', 'getHours', 'getMinutes', 'getSeconds',
+  'getMilliseconds', 'getTimezoneOffset', 'getUTCFullYear', 'getUTCMonth', 'getUTCDate', 'getUTCDay', 'getUTCHours',
+  'getUTCMinutes', 'getUTCSeconds', 'getUTCMilliseconds', 'toUTCString', 'toISOString', 'toJSON', 'toDateString', 'toTimeString', 'toLocaleDateString',
+  'toLocaleTimeString',
+]);
+
+/** Methods called as functions on a copy of the list. */
+const COPYING_METHODS = new Map([
+  ['sort', 'sorted'], ['toSorted', 'sorted'], ['reverse', 'reversed'], ['toReversed', 'reversed'],
+]);
+
+/**
+ * The name under which restrict() calls a function. The space keeps it apart from
+ * everything an expression can name, and from note properties: a note with a
+ * `date` property can still use date().
+ */
+const internal = (name: string): string => ` ${name}`;
+
+/** Minimal structural view of the jsep AST nodes. */
 interface AstNode {
   type: string;
   [key: string]: unknown;
 }
 
-/**
- * Reject any member access whose property resolves to a forbidden name,
- * whether written as `a.constructor` (Identifier) or `a["constructor"]`
- * (computed Literal). Throws so the caller's existing catch returns the
- * evaluator's safe `false` — a blocked `.base` expression fails closed,
- * exactly as a malformed one already does.
- */
-function assertNoForbiddenAccess(node: unknown): void {
-  if (!node || typeof node !== 'object') return;
-  const n = node as AstNode;
+function assertAllowedName(name: string): void {
+  if (FORBIDDEN_MEMBERS.has(name)) throw new Error(`Access to member "${name}" is not allowed`);
+}
 
-  // `this` resolves to the whole evaluation context object — no legitimate
-  // use in a `.base` filter/formula, and a needless reflection surface. Reject.
-  if (n.type === 'ThisExpression') {
-    throw new Error('`this` is not allowed in Bases expressions');
-  }
+/** A computed key as plain text or a number, checked. An object is refused, because its text can change. */
+function memberKey(key: unknown): string | number {
+  if (typeof key !== 'string' && typeof key !== 'number') throw new Error('A key in [ ] must be text or a number');
+  assertAllowedName(String(key));
+  return key;
+}
 
-  if (n.type === 'MemberExpression') {
-    const property = n.property as AstNode | undefined;
-    const computed = n.computed === true;
-    const name =
-      !computed && property?.type === 'Identifier'
-        ? (property.name as string)
-        : computed && property?.type === 'Literal'
-          ? String(property.value)
-          : undefined;
-    if (name !== undefined && FORBIDDEN_MEMBERS.has(name)) {
-      throw new Error(`Access to member "${name}" is not allowed`);
+/** Applies the rules above to a parsed expression. Throws when it breaks one. */
+function restrict(node: AstNode): void {
+  const visit = (...keys: string[]) => keys.forEach((key) => restrict(node[key] as AstNode));
+
+  switch (node.type) {
+    case 'Literal':
+      return;
+    case 'Identifier':
+      return assertAllowedName(node.name as string);
+    case 'ArrayExpression':
+      return (node.elements as AstNode[]).forEach(restrict);
+    case 'UnaryExpression':
+      return visit('argument');
+    case 'BinaryExpression':
+    case 'LogicalExpression':
+      return visit('left', 'right');
+    case 'ConditionalExpression':
+      return visit('test', 'consequent', 'alternate');
+    case 'MemberExpression':
+      visit('object', 'property');
+      if (node.computed) {
+        node.property = { type: 'CallExpression', callee: { type: 'Identifier', name: internal('key') }, arguments: [node.property] };
+      }
+      return;
+    case 'CallExpression': {
+      const callee = node.callee as AstNode;
+      const isMethod = callee.type === 'MemberExpression' && !callee.computed;
+      const name = isMethod ? (callee.property as AstNode).name : callee.type === 'Identifier' ? callee.name : undefined;
+      (node.arguments as AstNode[]).forEach(restrict);
+      const copying = isMethod ? COPYING_METHODS.get(name as string) : undefined;
+      if (copying) {
+        restrict(callee.object as AstNode);
+        node.callee = { type: 'Identifier', name: internal(copying) };
+        node.arguments = [callee.object];
+        return;
+      }
+      if (!(isMethod ? METHODS : GLOBAL_FUNCTIONS).has(name as string)) {
+        throw new Error(`Calling ${typeof name === 'string' ? `"${name}"` : 'this'} is not allowed in Bases expressions`);
+      }
+      if (isMethod) return restrict(callee);
+      callee.name = internal(name as string);
+      return;
     }
-  }
-
-  for (const value of Object.values(n)) {
-    if (Array.isArray(value)) {
-      value.forEach(assertNoForbiddenAccess);
-    } else if (value && typeof value === 'object') {
-      assertNoForbiddenAccess(value);
-    }
+    default:
+      throw new Error(`${node.type} is not allowed in Bases expressions`);
   }
 }
 
@@ -95,13 +160,12 @@ export class ExpressionEvaluator {
         }
       }
       
-      // Parse with expression-eval (jsep grammar — no `eval`/`Function`/`new`
-      // and no global scope), reject prototype-chain escapes, then evaluate
-      // against the curated context. `.base` files are synced/shareable, so
-      // this must not execute arbitrary JS (ADR-201).
+      // `.base` files are synced and shared, so this must not run arbitrary
+      // JavaScript (ADR-201). See restrict().
       const ast = parse(expression);
-      assertNoForbiddenAccess(ast);
+      restrict(ast as unknown as AstNode);
       const result: unknown = evaluateAst(ast, evalContext);
+      if (typeof result === 'function') throw new Error('The expression names a function without calling it');
       
       if (Debug.isDebugMode()) {
         Debug.log(`Expression result: ${String(result)}`);
@@ -175,7 +239,7 @@ export class ExpressionEvaluator {
     };
 
     // Global functions
-    const globalFunctions = {
+    const globalFunctions: Record<string, unknown> = {
       // Date/time functions
       date: (str: string | Date) => {
         // If already a Date, return it
@@ -217,7 +281,12 @@ export class ExpressionEvaluator {
       },
       
       // List functions
-      list: (val: unknown): unknown[] => Array.isArray(val) ? val as unknown[] : [val]
+      list: (val: unknown): unknown[] => Array.isArray(val) ? val as unknown[] : [val],
+
+      // Called by restrict() only
+      key: memberKey,
+      sorted: (val: unknown) => Array.isArray(val) ? [...val as unknown[]].sort() : undefined,
+      reversed: (val: unknown) => Array.isArray(val) ? [...val as unknown[]].reverse() : undefined
     };
 
     // Pre-process frontmatter to auto-convert date-like strings
@@ -241,15 +310,16 @@ export class ExpressionEvaluator {
     }
 
     // Build the complete context
-    const evalContext: Record<string, unknown> = {
-      ...globalFunctions,
+    // Without a prototype, so that a bare name finds only what is listed here.
+    const evalContext = Object.assign(Object.create(null) as Record<string, unknown>, {
+      // Direct access to frontmatter properties. First, so that a property named
+      // `file` or `note` does not replace the objects below.
+      ...processedFrontmatter,
       file: fileObj,
       note: processedFrontmatter, // note properties with dates parsed
-      formula: formulas || {}, // formula results
-      
-      // Allow direct access to frontmatter properties
-      ...processedFrontmatter
-    };
+      formula: { ...formulas }, // formula results; a copy, so that a result cannot contain itself
+      ...Object.fromEntries(Object.entries(globalFunctions).map(([name, fn]) => [internal(name), fn]))
+    });
 
     return evalContext;
   }
