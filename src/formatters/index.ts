@@ -227,6 +227,9 @@ interface MoveRenameResponse {
 interface CopyResponse {
   sourcePath?: string;
   copiedTo?: string;
+  destinationPath?: string;
+  filesCount?: number;
+  skippedFiles?: string[];
   source?: string;
   destination?: string;
   success?: boolean;
@@ -278,13 +281,16 @@ function normalizeResponse(key: string, response: unknown): NormalizedResponse {
       return resp;
     }
 
-    // vault.copy: router returns {sourcePath, copiedTo}, formatter expects {source, destination}
+    // vault.copy: router returns {sourcePath, copiedTo} for a file and {sourcePath, destinationPath,
+    // filesCount, skippedFiles} for a folder; formatter expects {source, destination}
     case 'vault.copy': {
       const copyResp = resp as CopyResponse;
       if (copyResp.sourcePath !== undefined || copyResp.copiedTo !== undefined) {
         return {
           source: copyResp.sourcePath ?? copyResp.source,
-          destination: copyResp.copiedTo ?? copyResp.destination,
+          destination: copyResp.copiedTo ?? copyResp.destinationPath ?? copyResp.destination,
+          filesCount: copyResp.filesCount,
+          skippedFiles: copyResp.skippedFiles,
           success: copyResp.success ?? true,
           operation: 'copy'
         };

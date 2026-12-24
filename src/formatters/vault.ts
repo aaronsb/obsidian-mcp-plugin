@@ -401,7 +401,13 @@ export interface FileMoveResponse {
   destination: string;
   success: boolean;
   operation: 'move' | 'rename' | 'copy';
+  /** Set when a folder was copied. */
+  filesCount?: number;
+  /** Files in the folder that could not be copied, such as images. */
+  skippedFiles?: string[];
 }
+
+const PAST_TENSE = { move: 'moved', rename: 'renamed', copy: 'copied' } as const;
 
 export function formatFileMove(response: FileMoveResponse): string {
   const lines: string[] = [];
@@ -415,8 +421,15 @@ export function formatFileMove(response: FileMoveResponse): string {
   if (response.success) {
     lines.push(property('From', response.source, 0));
     lines.push(property('To', response.destination, 0));
+    if (response.filesCount !== undefined) lines.push(property('Files copied', response.filesCount, 0));
     lines.push('');
-    lines.push(`Successfully ${response.operation}d.`);
+    lines.push(`Successfully ${PAST_TENSE[response.operation]}.`);
+    const skipped = response.skippedFiles ?? [];
+    if (skipped.length > 0) {
+      lines.push('', header(2, `Not copied (${skipped.length})`));
+      skipped.slice(0, 20).forEach(path => lines.push(`- ${path}`));
+      if (skipped.length > 20) lines.push(`- ... and ${skipped.length - 20} more`);
+    }
   } else {
     lines.push(`Failed to ${response.operation} file.`);
   }
@@ -432,9 +445,8 @@ export function formatFileMove(response: FileMoveResponse): string {
 export interface FileSplitResponse {
   success: boolean;
   sourceFile: string;
-  createdFiles: string[];
+  createdFiles: { path: string; lines: number; size: number }[];
   totalFiles: number;
-  splitBy?: string;
 }
 
 export function formatFileSplit(response: FileSplitResponse): string {
@@ -447,15 +459,11 @@ export function formatFileSplit(response: FileSplitResponse): string {
   if (response.success) {
     lines.push(property('Source', response.sourceFile, 0));
     lines.push(property('Created', `${response.totalFiles} files`, 0));
-    if (response.splitBy) {
-      lines.push(property('Split by', response.splitBy, 0));
-    }
     lines.push('');
 
     lines.push(header(2, 'Created Files'));
-    response.createdFiles.slice(0, 20).forEach(file => {
-      const name = file.split('/').pop() || file;
-      lines.push(`- ${name}`);
+    response.createdFiles.slice(0, 20).forEach(({ path, lines: count }) => {
+      lines.push(`- ${path} (${count} ${count === 1 ? 'line' : 'lines'})`);
     });
     if (response.createdFiles.length > 20) {
       lines.push(`- ... and ${response.createdFiles.length - 20} more`);
