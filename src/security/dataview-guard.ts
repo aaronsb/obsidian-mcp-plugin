@@ -141,8 +141,12 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
 
   const { index } = api;
   const { links, csv, prefix, metadataCache } = index;
-  // The vault's own root is always there; what it holds is filtered through `pages`.
-  const canLookUp = (path: string) => path === '' || path === '/' || canRead(path);
+  // An excluded folder can hold notes that a later `!` rule opens up again. This
+  // is judged from Dataview's own list, so the vault is not asked.
+  const holdsReadable = (folder: string) =>
+    [...index.pages.keys()].some((path) => path.startsWith(`${folder}/`) && canRead(path));
+  // The vault's own root is always there. What a folder holds is filtered through `pages`.
+  const canLookUp = (path: string) => path === '' || path === '/' || canRead(path) || holdsReadable(path);
   const fileOverrides = {
     prefix: withOverrides(prefix, {
       get: (path: string, filter?: (path: string) => boolean) => canLookUp(path) ? prefix.get(path, filter) : new Set(),

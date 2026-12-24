@@ -4,13 +4,13 @@ import { guardDataviewApi } from '../../src/security/dataview-guard';
 type Item = { link: unknown; children: Item[]; subtasks: Item[] };
 const link = (path: string): object => Object.assign(Object.create({ withPath: link }), { path });
 
-/** An API with one readable and one excluded note, on which the trial queries behave. */
-function apiWith(serialize: () => object) {
+/** An API with these notes, on which the trial queries behave. */
+function apiWith(serialize: () => object, notes = ['open.md', 'private/a.md']) {
   type Prefix = { get(path: string): Set<string>; pathExists(path: string): boolean; nodeExists(path: string): boolean };
   type Index = { prefix: Prefix; pages: Map<string, { serialize(): object }>; metadataCache: { resolvedLinks: object } };
   return {
     index: {
-      pages: new Map([['open.md', { serialize }], ['private/a.md', { serialize }]]),
+      pages: new Map(notes.map((path) => [path, { serialize }] as const)),
       links: { getInverse: () => new Set<string>() }, csv: { get: async () => null },
       prefix: { get: () => new Set(['x.md']), pathExists: () => true, nodeExists: () => true },
       metadataCache: { resolvedLinks: { 'open.md': {}, 'private/a.md': {} }, getFirstLinkpathDest: () => null },
@@ -68,6 +68,16 @@ describe('Dataview guard', () => {
     }
     // LIST without a source asks for ''.
     for (const path of ['', '/', 'notes']) expect({ path, answers: answers(path) }).toEqual({ path, answers: [1, true, true] });
+  });
+
+  it('finds a folder that is excluded but holds a readable note', async () => {
+    const { index: { prefix, pages } } = await guardDataviewApi(apiWith(() => ({}), ['open.md', 'private/a.md', 'private/shared.md', 'secret/b.md']), {
+      hasPathRules: true, isReadableFile: () => false,
+      canRead: (path) => path === 'private/shared.md' || !/^(private|secret)(\/|$)/.test(path),
+    }) as ReturnType<typeof apiWith>;
+    expect([prefix.nodeExists('private'), prefix.pathExists('private'), prefix.get('private').size]).toEqual([true, true, 1]);
+    expect([prefix.nodeExists('secret'), prefix.pathExists('secret'), prefix.get('secret').size]).toEqual([false, false, 0]);
+    expect([...pages.keys()]).toEqual(['open.md', 'private/shared.md']);
   });
 
   it('refuses file: paths on a Dataview version it does not know', async () => {
