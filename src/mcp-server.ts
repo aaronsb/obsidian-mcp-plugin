@@ -238,7 +238,8 @@ export class MCPHttpServer {
   }
 
   private setupMiddleware(): void {
-    // CORS middleware for Claude Code and MCP clients
+    // CORS middleware for Claude Code and MCP clients. Any origin may ask, because
+    // the API key decides. Without a key, authorizeRequest() refuses websites.
     this.app.use(cors({
       origin: '*',
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -266,6 +267,7 @@ export class MCPHttpServer {
       const decision = authorizeRequest({
         method: req.method,
         authHeader: req.headers.authorization,
+        origin: req.headers.origin,
         apiKey: this.plugin?.settings?.apiKey,
         authDisabled: this.plugin?.settings?.dangerouslyDisableAuth
       });

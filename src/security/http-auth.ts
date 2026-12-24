@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'crypto';
+import { isLoopbackHost } from '../utils/network-classifier';
 
 /**
  * The HTTP auth decision, extracted from the express middleware so it can be
@@ -15,11 +16,14 @@ import { createHash, timingSafeEqual } from 'crypto';
 
 export type AuthDecision =
   | { allow: true; reason: 'preflight' | 'auth-disabled' | 'no-key-configured' | 'authenticated' }
-  | { allow: false; status: 401; error: string; reason: 'missing-header' | 'bad-format' | 'bad-key' };
+  | { allow: false; status: 401; error: string; reason: 'missing-header' | 'bad-format' | 'bad-key' }
+  | { allow: false; status: 403; error: string; reason: 'website' };
 
 export interface AuthInput {
   method: string;
   authHeader?: string;
+  /** The Origin header, which browsers add to requests made by a web page. */
+  origin?: string;
   /** The configured key. Empty/undefined means no key is configured. */
   apiKey?: string;
   /** settings.dangerouslyDisableAuth */
@@ -46,6 +50,30 @@ function secretsMatch(a: string, b: string): boolean {
   return timingSafeEqual(digestA, digestB);
 }
 
+/**
+ * True when a web page that does not come from this computer made the request.
+ *
+ * Binding to loopback does not keep web pages out: the browser runs on this
+ * computer too. A browser always sends Origin with a POST, also when a site
+ * points its own name at 127.0.0.1, and pages cannot change it. MCP clients
+ * send none, or one of their own app (`vscode-webview://…`), which no website
+ * can have. `null` is what a sandboxed page sends.
+ */
+function isForeignWebsite(origin: string | undefined): boolean {
+  if (origin === undefined) return false;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return /^https?:$/.test(protocol) && !isLoopbackHost(hostname.replace(/^\[|\]$/g, ''));
+  } catch {
+    return true;
+  }
+}
+
+const WEBSITE_REFUSED = {
+  allow: false, status: 403, reason: 'website',
+  error: 'Requests from websites need authentication. Turn authentication on in the plugin settings and send the API key.',
+} as const;
+
 export function authorizeRequest(input: AuthInput): AuthDecision {
   // CORS preflight carries no credentials by design.
   if (input.method === 'OPTIONS') {
@@ -53,6 +81,7 @@ export function authorizeRequest(input: AuthInput): AuthDecision {
   }
 
   if (input.authDisabled === true) {
+    if (isForeignWebsite(input.origin)) return WEBSITE_REFUSED;
     return { allow: true, reason: 'auth-disabled' };
   }
 
@@ -63,6 +92,7 @@ export function authorizeRequest(input: AuthInput): AuthDecision {
     // binding in the default configuration, and NOT contained if binding is
     // widened. Asserted in the tests so the behaviour is a recorded decision
     // rather than an accident.
+    if (isForeignWebsite(input.origin)) return WEBSITE_REFUSED;
     return { allow: true, reason: 'no-key-configured' };
   }
 
