@@ -482,9 +482,9 @@ export async function executeVaultOperation(ctx: RouterContext, action: string, 
         }
 
         // First try as a file (this will go through security validation)
+        let sourceFile: ObsidianFileResponse | undefined;
         try {
-          const sourceFile = await ctx.api.getFile(path);
-          return await copyFile(ctx, path, destination, overwrite, sourceFile);
+          sourceFile = await ctx.api.getFile(path);
         } catch (error) {
           // A security refusal is not "maybe it's a directory". Retrying as a
           // directory and then reporting a missing source told a read-only user
@@ -497,8 +497,6 @@ export async function executeVaultOperation(ctx: RouterContext, action: string, 
           try {
             // Test if it's a directory by trying to list its contents
             await ctx.api.listFiles(path);
-            // If listing succeeds, it's a directory
-            return await copyDirectoryRecursive(ctx, path, destination, overwrite);
           } catch (dirError) {
             if (dirError instanceof SecurityError) {
               throw dirError;
@@ -507,6 +505,10 @@ export async function executeVaultOperation(ctx: RouterContext, action: string, 
             throw new Error(`Source not found or inaccessible: ${path}`);
           }
         }
+        // Outside the search for the source, so that a copy that fails says why.
+        return sourceFile
+          ? await copyFile(ctx, path, destination, overwrite, sourceFile)
+          : await copyDirectoryRecursive(ctx, path, destination, overwrite);
       }
       
       case 'split': {
@@ -898,33 +900,33 @@ function sortFiles(files: Array<{ path: string; content: string }>, sortBy: stri
     });
   }
   
+class DestinationExistsError extends Error {}
+
+/** Writes a copy, replacing a file that is already there only with `overwrite`. */
+async function writeCopy(ctx: RouterContext, path: string, content: string, overwrite: boolean): Promise<void> {
+  let exists = false;
+  try {
+    exists = !!await ctx.api.getFile(path);
+  } catch (error) {
+    if (error instanceof SecurityError) throw error;
+    // Otherwise there is no such file, which is the usual case.
+  }
+  if (exists && !overwrite) {
+    throw new DestinationExistsError(`Destination already exists: ${path}. Set overwrite=true to replace.`);
+  }
+  await (exists ? ctx.api.updateFile(path, content) : ctx.api.createFile(path, content));
+}
+
   /**
    * Copy a single file
    */
 async function copyFile(ctx: RouterContext, path: string, destination: string, overwrite: boolean, sourceFile: ObsidianFileResponse): Promise<unknown> {
-    // Check if destination already exists
-    try {
-      const destFile = await ctx.api.getFile(destination);
-      if (destFile && !overwrite) {
-        throw new Error(`Destination already exists: ${destination}. Set overwrite=true to replace.`);
-      }
-    } catch {
-      // File doesn't exist, which is what we want
-    }
-
     // Check for image files
     if (isImageFile(sourceFile)) {
       throw new Error('Cannot copy image files - use Obsidian file explorer');
     }
     
-    const content = sourceFile.content;
-    
-    // Create the copy
-    if (overwrite) {
-      await ctx.api.updateFile(destination, content);
-    } else {
-      await ctx.api.createFile(destination, content);
-    }
+    await writeCopy(ctx, destination, sourceFile.content, overwrite);
     
     return { 
       success: true,
@@ -956,11 +958,22 @@ async function copyFile(ctx: RouterContext, path: string, destination: string, o
 async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, destPath: string, overwrite: boolean): Promise<unknown> {
     const copiedFiles: string[] = [];
     const skippedFiles: string[] = [];
-    
+    let refusal: SecurityError | undefined;
+
+    // Such a copy would copy its own result, one level deeper each time it is repeated.
+    const plain = (path: string) => path.split(/[/\\]+/).filter((part) => part && part !== '.').map((part) => `${part}/`).join('');
+    if (plain(destPath) !== plain(sourcePath) && plain(destPath).startsWith(plain(sourcePath))) {
+      throw new Error(`Cannot copy ${sourcePath} into itself: ${destPath}`);
+    }
+
     const copyDir = async (srcDir: string, destDir: string) => {
-      // Use listFilesPaginated to get both files and directories
-      const response = await ctx.api.listFilesPaginated(srcDir, 1, 1000); // Get large page to avoid pagination
-      const items = response.files;
+      // Use listFilesPaginated to get both files and directories. Every page is
+      // read before this folder is copied, since copying can change the listing.
+      const first = await ctx.api.listFilesPaginated(srcDir, 1, 1000);
+      const items = first.files;
+      for (let page = 2; page <= first.totalPages; page++) {
+        items.push(...(await ctx.api.listFilesPaginated(srcDir, page, 1000)).files);
+      }
       
       for (const item of items) {
         const srcPath = item.path;
@@ -980,30 +993,14 @@ async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, de
               continue;
             }
             
-            // Check destination exists if not overwriting
-            if (!overwrite) {
-              try {
-                await ctx.api.getFile(destFilePath);
-                throw new Error(`Destination exists: ${destFilePath}. Set overwrite=true to replace.`);
-              } catch (e: unknown) {
-                // File doesn't exist - good to proceed
-                if (e instanceof Error && e.message?.includes('Destination exists')) {
-                  throw e;
-                }
-              }
-            }
-
-            const content = sourceFile.content;
-            if (overwrite) {
-              await ctx.api.updateFile(destFilePath, content);
-            } else {
-              await ctx.api.createFile(destFilePath, content);
-            }
+            await writeCopy(ctx, destFilePath, sourceFile.content, overwrite);
             copiedFiles.push(destFilePath);
           } catch (error: unknown) {
-            if (error instanceof Error && error.message?.includes('Destination exists')) {
-              throw error; // Re-throw destination exists errors
+            if (error instanceof DestinationExistsError) {
+              throw copiedFiles.length === 0 ? error
+                : new Error(`${error.message} Copied before stopping: ${copiedFiles.length} file(s).`);
             }
+            if (error instanceof SecurityError) refusal ??= error;
             // Log other errors but continue
             const errMsg = error instanceof Error ? error.message : String(error);
             Debug.warn(`Failed to copy ${srcPath}: ${errMsg}`);
@@ -1014,16 +1011,18 @@ async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, de
     };
     
     await copyDir(sourcePath, destPath);
+    // When a refusal is why nothing was copied, it is the answer, as in read-only mode.
+    if (refusal && copiedFiles.length === 0) throw refusal;
     
     return {
-      success: true,
+      success: copiedFiles.length > 0 || skippedFiles.length === 0,
       sourcePath,
       destinationPath: destPath,
       filesCount: copiedFiles.length,
       copiedFiles,
       skippedFiles,
       workflow: {
-        message: `Directory copied successfully: ${copiedFiles.length} files from ${sourcePath} to ${destPath}${skippedFiles.length > 0 ? ` (${skippedFiles.length} files skipped)` : ''}`,
+        message: `${copiedFiles.length > 0 || skippedFiles.length === 0 ? 'Directory copied successfully' : 'Nothing was copied'}: ${copiedFiles.length} files from ${sourcePath} to ${destPath}${skippedFiles.length > 0 ? ` (${skippedFiles.length} files skipped)` : ''}`,
         suggested_next: [
           {
             description: 'List copied directory contents',
