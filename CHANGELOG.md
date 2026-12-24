@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MCPHttpServer.stop()` now releases its session-manager timer and connection-pool resources even when the server was constructed but never started, fixing the leaked intervals reported in [#352](https://github.com/aaronsb/obsidian-mcp-plugin/issues/352).
 - `vault.search` with a single quoted phrase now returns only the notes that contain the phrase, instead of every note that contains one of its words ([#392](https://github.com/aaronsb/obsidian-mcp-plugin/issues/392)).
 - `vault.search` also requires quoted phrases that appear with other words, with each other, or after `content:`, `file:`, `path:` and `tag:`. Quoted phrases and `AND`/`OR` terms follow `searchStrategy`.
+- `edit.patch` on a frontmatter field handles values that span several lines, such as a list of tags. `replace` removes the old lines, and `append` and `prepend` add list items. It used to change the first line only, which left invalid YAML.
 - The server now starts on another port when the HTTPS port is taken, as it already did for HTTP. A new HTTPS port is set with an **Apply** button and restarts a running server ([#398](https://github.com/aaronsb/obsidian-mcp-plugin/issues/398)).
 
 ### Changed
