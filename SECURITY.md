@@ -1,63 +1,32 @@
 # Security Policy
 
-## Reporting Security Vulnerabilities
+## Reporting a vulnerability
 
-We take security seriously. If you discover a security vulnerability, please:
+Please do not open a public issue. Report it privately through [GitHub Security Advisories](https://github.com/aaronsb/obsidian-mcp-plugin/security/advisories/new), with:
 
-1. **DO NOT** open a public issue
-2. **DO** report it via GitHub Security Advisories: [Report a vulnerability](https://github.com/aaronsb/obsidian-mcp-plugin/security/advisories/new)
-3. **OR** email details to the maintainer (check commit history for email)
+- what goes wrong and what someone could do with it
+- the steps to reproduce it
+- the plugin version and your operating system
 
-## What to Include
+## Supported versions
 
-- Description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Suggested fix (if any)
+Fixes go into the newest release. Older releases do not get separate fixes, so please keep the plugin up to date.
 
-## Known Security Issues
+Versions before 0.13.3 have two known problems, described in the [0.13.3 release notes](https://github.com/aaronsb/obsidian-mcp-plugin/releases/tag/0.13.3): a connected client could reach files outside the vault, and some tools could show notes excluded in `.mcpignore`.
 
-We're actively working on fixing these security vulnerabilities:
+## What the plugin does to protect your vault
 
-| Issue | Status | Priority |
-|-------|---------|----------|
-| No authentication on MCP server | ✅ Done | CRITICAL |
-| Path traversal in file operations | 📋 Planned | CRITICAL |
-| Missing input validation | 📋 Planned | HIGH |
-| Insecure session management | 📋 Planned | HIGH |
+- **Network:** the server listens only on your own computer unless you change that in the settings.
+- **Authentication:** clients need the API key, which is created on first start.
+- **Paths:** file operations are limited to the vault. Obsidian's configuration folder is refused, because it holds plugin settings and code.
+- **Exclusions:** when you turn on path exclusions, notes matched by `.mcpignore` are hidden from every tool. `readonly:` rules let agents read a note but not change it.
+- **Read-only mode:** one setting refuses every change.
+- **Commands:** agents can run only the Obsidian commands you have put on the allowlist.
 
-See our [security issues](https://github.com/aaronsb/obsidian-mcp-plugin/issues?q=is%3Aissue+is%3Aopen+label%3Asecurity) for details.
+## What it cannot protect against
 
-## Security Best Practices
+- A connected client can read, and unless you restrict it change, everything in the vault that is not excluded. Text in a note or on a web page can try to persuade an AI assistant to misuse that access. Exclude what an assistant must not see, and use read-only mode when it does not need to write.
+- The API key is stored in the plugin's settings file. Anyone who can read your vault folder can read the key, and so can anyone you sync that folder with.
+- Without HTTPS, traffic is not encrypted. If you let other computers connect, turn on HTTPS.
 
-Until security improvements are complete:
-
-1. **Only use on trusted networks** (localhost only)
-2. **Don't expose the MCP port** to the internet
-3. **Monitor vault access** for unexpected changes
-4. **Keep backups** of your vault
-5. **Review plugin permissions** in Obsidian
-
-## Secure Configuration
-
-```json
-{
-  "httpEnabled": true,
-  "httpPort": 3001,  // Change from default
-  "autoDetectPortConflicts": true,
-  "debugLogging": false  // Disable in production
-}
-```
-
-## Future Security Enhancements
-
-- [x] API key authentication
-- [ ] Path validation framework
-- [ ] Input sanitization
-- [ ] Rate limiting
-- [ ] Audit logging
-- [ ] Encrypted sessions
-
-## Acknowledgments
-
-Thanks to security researchers who responsibly disclose vulnerabilities.
+Keep backups of your vault, and never turn authentication off on a server that other computers can reach.
