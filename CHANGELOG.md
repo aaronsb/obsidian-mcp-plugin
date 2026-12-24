@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `edit.window`, `edit.from_buffer` and block appends through `edit.patch` write `$$`, `$&`, `$'` and `` $` `` in the new text as given. They were read as replacement patterns, which changed LaTeX and shell snippets and could copy other parts of the note into the edit.
+- `vault.split` keeps those characters when they are part of the source file name.
 - `vault.split` lists the files it created instead of raw JSON under a "Formatter error" line ([#402](https://github.com/aaronsb/obsidian-mcp-plugin/issues/402)). `vault.copy` of a folder names the destination, the number of files copied and the files it left out, and copies folders with more than 1,000 files whole.
 - `vault.copy` with `overwrite` works when the destination does not exist yet, and a refused copy says why instead of "Source not found".
 - `bases.list`, `bases.read`, `bases.query` and `bases.view` now return readable output instead of raw JSON under a "Formatter error" line ([#391](https://github.com/aaronsb/obsidian-mcp-plugin/issues/391)).
