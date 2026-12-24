@@ -11,7 +11,7 @@ import {
   summaryFooter,
   joinLines
 } from './utils';
-import { BaseQueryResult, BaseYAML, ViewConfig } from '../types/bases-yaml';
+import { BaseQueryResult, BaseYAML, EvaluatedNote, ViewConfig } from '../types/bases-yaml';
 
 /**
  * Format dataview.query response
@@ -489,15 +489,31 @@ function viewLabel(view: ViewConfig): string {
  */
 export type BasesQueryResponse = BaseQueryResult;
 
+/** The properties a view's `order` names, once each: `note.x` is `x`, and the name and path are always shown */
+function orderedProperties(order: string[]): string[] {
+  const names = order.map(name => name.replace(/^note\./, ''));
+  return [...new Set(names)].filter(name => name !== 'file.name' && name !== 'file.path');
+}
+
+function noteProperty(note: EvaluatedNote, name: string): string {
+  const value = note.properties[name];
+  const isTime = name === 'file.ctime' || name === 'file.mtime';
+  return displayValue(isTime && typeof value === 'number' ? new Date(value).toISOString() : value);
+}
+
 export function formatBasesQuery(response: BasesQueryResponse): string {
   const lines: string[] = [];
+  const { view, total } = response;
+  const ordered = Array.isArray(view?.order) && view.order.length > 0 ? orderedProperties(view.order) : undefined;
 
   lines.push(header(1, 'Base Results'));
   lines.push('');
-  if (response.view) {
-    lines.push(property('View', viewLabel(response.view), 0));
+  if (view) {
+    lines.push(property('View', viewLabel(view), 0));
   }
-  lines.push(property('Results', response.total, 0));
+  // The total is counted after the view's limit is applied
+  const limited = view?.limit && total >= view.limit ? ' (view limit reached, more notes may match)' : '';
+  lines.push(property('Results', `${total}${limited}`, 0));
   lines.push('');
 
   if (response.notes.length === 0) {
@@ -511,12 +527,13 @@ export function formatBasesQuery(response: BasesQueryResponse): string {
     lines.push(property('path', note.path));
 
     // `properties` repeats the file metadata as `file.*`, the path is enough here
-    const props = Object.keys(note.properties).filter(k => !k.startsWith('file.'));
-    props.slice(0, 5).forEach(prop => {
-      lines.push(property(prop, truncate(displayValue(note.properties[prop]), 40)));
+    const props = ordered ?? Object.keys(note.properties).filter(k => !k.startsWith('file.'));
+    const shown = ordered ?? props.slice(0, 5);
+    shown.forEach(prop => {
+      lines.push(property(prop, truncate(noteProperty(note, prop), 40)));
     });
-    if (props.length > 5) {
-      lines.push(`   ... and ${props.length - 5} more properties`);
+    if (props.length > shown.length) {
+      lines.push(`   ... and ${props.length - shown.length} more properties`);
     }
     lines.push('');
   });
@@ -580,6 +597,7 @@ export function formatBasesList(bases: BasesListResponse): string {
 export type BasesReadResponse = Partial<BaseYAML>;
 
 export function formatBasesRead(response: BasesReadResponse): string {
+  const { filters: _filters, formulas: _formulas, properties: _properties, views: _views, ...other } = response;
   const lines: string[] = [];
 
   lines.push(header(1, 'Base Configuration'));
@@ -609,9 +627,19 @@ export function formatBasesRead(response: BasesReadResponse): string {
     lines.push('');
   }
 
+  if (Object.keys(other).length > 0) {
+    Object.entries(other).forEach(([key, value]) => lines.push(property(key, displayValue(value), 0)));
+    lines.push('');
+  }
+
   if (response.views && response.views.length > 0) {
     lines.push(header(2, 'Views'));
-    response.views.forEach(view => lines.push(`- ${viewLabel(view)}`));
+    response.views.forEach(view => {
+      lines.push(`- ${viewLabel(view)}`);
+      Object.entries(view)
+        .filter(([key]) => key !== 'name' && key !== 'type')
+        .forEach(([key, value]) => lines.push(property(key, displayValue(value))));
+    });
   }
 
   lines.push(divider());
