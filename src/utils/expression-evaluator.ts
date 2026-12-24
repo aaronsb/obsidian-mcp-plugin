@@ -14,7 +14,10 @@ import { BasesReference } from './bases-reference';
  * each time. So the tree is restricted before the library sees it:
  *
  * - Only the functions and methods listed here can be called, by name. Nothing
- *   listed can change a value, bind or run another function, or make one from text.
+ *   listed can change a value, bind another function, or make one from text.
+ *   sort() and reverse() would change the list they are called on, which can
+ *   belong to Obsidian's metadata cache, so they are replaced by versions that
+ *   return a new list.
  * - Names that lead to a prototype or a constructor cannot be read.
  * - A computed key goes through {@link memberKey}, once, before the library uses it.
  * - Node types that are not handled here are refused.
@@ -34,19 +37,29 @@ const METHODS = new Set([
   // Text and lists. contains, first, last and unique are Obsidian's own additions.
   'contains', 'includes', 'indexOf', 'lastIndexOf', 'at', 'slice', 'concat', 'toString',
   'startsWith', 'endsWith', 'toLowerCase', 'toUpperCase', 'trim', 'trimStart', 'trimEnd', 'split', 'replace',
-  'replaceAll', 'match', 'search', 'substring', 'substr', 'charAt', 'padStart', 'padEnd', 'localeCompare',
-  'join', 'flat', 'sort', 'reverse', 'first', 'last', 'unique',
+  'replaceAll', 'match', 'search', 'substring', 'substr', 'charAt', 'charCodeAt', 'codePointAt', 'padStart', 'padEnd',
+  'repeat', 'normalize', 'trimLeft', 'trimRight', 'toLocaleLowerCase', 'toLocaleUpperCase', 'localeCompare',
+  'join', 'flat', 'first', 'last', 'unique',
   // Numbers
-  'toFixed', 'toPrecision', 'toLocaleString',
+  'toFixed', 'toPrecision', 'toExponential', 'toLocaleString',
   // Dates
   'getTime', 'valueOf', 'getFullYear', 'getMonth', 'getDate', 'getDay', 'getHours', 'getMinutes', 'getSeconds',
   'getMilliseconds', 'getTimezoneOffset', 'getUTCFullYear', 'getUTCMonth', 'getUTCDate', 'getUTCDay', 'getUTCHours',
-  'getUTCMinutes', 'getUTCSeconds', 'toISOString', 'toJSON', 'toDateString', 'toTimeString', 'toLocaleDateString',
+  'getUTCMinutes', 'getUTCSeconds', 'getUTCMilliseconds', 'toUTCString', 'toISOString', 'toJSON', 'toDateString', 'toTimeString', 'toLocaleDateString',
   'toLocaleTimeString',
 ]);
 
-/** Name of the {@link memberKey} call put around computed keys. No expression can contain it. */
-const KEY_FUNCTION = ' key';
+/** Methods called as functions on a copy of the list. */
+const COPYING_METHODS = new Map([
+  ['sort', 'sorted'], ['toSorted', 'sorted'], ['reverse', 'reversed'], ['toReversed', 'reversed'],
+]);
+
+/**
+ * The name under which restrict() calls a function. The space keeps it apart from
+ * everything an expression can name, and from note properties: a note with a
+ * `date` property can still use date().
+ */
+const internal = (name: string): string => ` ${name}`;
 
 /** Minimal structural view of the jsep AST nodes. */
 interface AstNode {
@@ -86,18 +99,27 @@ function restrict(node: AstNode): void {
     case 'MemberExpression':
       visit('object', 'property');
       if (node.computed) {
-        node.property = { type: 'CallExpression', callee: { type: 'Identifier', name: KEY_FUNCTION }, arguments: [node.property] };
+        node.property = { type: 'CallExpression', callee: { type: 'Identifier', name: internal('key') }, arguments: [node.property] };
       }
       return;
     case 'CallExpression': {
       const callee = node.callee as AstNode;
       const isMethod = callee.type === 'MemberExpression' && !callee.computed;
       const name = isMethod ? (callee.property as AstNode).name : callee.type === 'Identifier' ? callee.name : undefined;
+      (node.arguments as AstNode[]).forEach(restrict);
+      const copying = isMethod ? COPYING_METHODS.get(name as string) : undefined;
+      if (copying) {
+        restrict(callee.object as AstNode);
+        node.callee = { type: 'Identifier', name: internal(copying) };
+        node.arguments = [callee.object];
+        return;
+      }
       if (!(isMethod ? METHODS : GLOBAL_FUNCTIONS).has(name as string)) {
         throw new Error(`Calling ${typeof name === 'string' ? `"${name}"` : 'this'} is not allowed in Bases expressions`);
       }
-      restrict(callee);
-      return (node.arguments as AstNode[]).forEach(restrict);
+      if (isMethod) return restrict(callee);
+      callee.name = internal(name as string);
+      return;
     }
     default:
       throw new Error(`${node.type} is not allowed in Bases expressions`);
@@ -217,7 +239,7 @@ export class ExpressionEvaluator {
     };
 
     // Global functions
-    const globalFunctions = {
+    const globalFunctions: Record<string, unknown> = {
       // Date/time functions
       date: (str: string | Date) => {
         // If already a Date, return it
@@ -259,7 +281,12 @@ export class ExpressionEvaluator {
       },
       
       // List functions
-      list: (val: unknown): unknown[] => Array.isArray(val) ? val as unknown[] : [val]
+      list: (val: unknown): unknown[] => Array.isArray(val) ? val as unknown[] : [val],
+
+      // Called by restrict() only
+      key: memberKey,
+      sorted: (val: unknown) => Array.isArray(val) ? [...val as unknown[]].sort() : undefined,
+      reversed: (val: unknown) => Array.isArray(val) ? [...val as unknown[]].reverse() : undefined
     };
 
     // Pre-process frontmatter to auto-convert date-like strings
@@ -278,23 +305,20 @@ export class ExpressionEvaluator {
           processedFrontmatter[key] = value;
         }
       } else {
-        // A copy, because sort() and reverse() change the list they are called
-        // on, and this one belongs to Obsidian's metadata cache.
-        processedFrontmatter[key] = Array.isArray(value) ? [...value as unknown[]] : value;
+        processedFrontmatter[key] = value;
       }
     }
 
     // Build the complete context
     // Without a prototype, so that a bare name finds only what is listed here.
     const evalContext = Object.assign(Object.create(null) as Record<string, unknown>, {
-      ...globalFunctions,
+      // Direct access to frontmatter properties. First, so that a property named
+      // `file` or `note` does not replace the objects below.
+      ...processedFrontmatter,
       file: fileObj,
       note: processedFrontmatter, // note properties with dates parsed
-      formula: formulas || {}, // formula results
-      
-      // Allow direct access to frontmatter properties
-      ...processedFrontmatter,
-      [KEY_FUNCTION]: memberKey
+      formula: { ...formulas }, // formula results; a copy, so that a result cannot contain itself
+      ...Object.fromEntries(Object.entries(globalFunctions).map(([name, fn]) => [internal(name), fn]))
     });
 
     return evalContext;

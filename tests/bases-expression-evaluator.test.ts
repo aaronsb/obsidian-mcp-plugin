@@ -84,9 +84,11 @@ describe('ExpressionEvaluator — no expression runs code', () => {
     `note[["constructor"]][["constructor"]](${CODE})()`,
     `note[list("constructor")][list("constructor")](${CODE})()`,
     `now[string("constr") + "uctor"](${CODE})()`,
-    `[${CODE}].map(now.constructor)`,
-    `[${CODE}].map(now[["constructor"]])`,
-    `${CODE}.replace(${CODE}, now[["constructor"]])()`,
+    `([${CODE}]).map(file.hasTag.constructor)`,
+    `([${CODE}]).map(file.hasTag[["constructor"]])`,
+    `(${CODE}).replace(${CODE}, file.hasTag[["constructor"]])()`,
+    `file.hasTag[["constructor"]](${CODE})()`,
+    `(" now")(${CODE})`,
     `now.bind.call(now[["constructor"]], note, ${CODE})()`,
   ];
 
@@ -113,7 +115,7 @@ describe('ExpressionEvaluator — no expression runs code', () => {
   });
 
   it.each([
-    'now', 'file.hasTag', 'title.bind(1)', 'note.apply()', 'tags.push("x")', '(done ? now : today)()', 'file["hasTag"]("q2")',
+    'file.hasTag', 'title.bind(1)', 'note.apply()', 'tags.push("x")', '(done ? now : today)()', 'due.setDate(1)', 'tags.map(string)', 'file["hasTag"]("q2")',
     'note[note]', 'tags[tags]', 'note[file]', 'status[null]', 'a; b',
   ])('refuses %s, which is outside the rules', (expr) => {
     expect(evaluator.evaluate(expr, makeNoteContext())).toBe(false);
@@ -134,15 +136,39 @@ describe('ExpressionEvaluator — ordinary expressions still work', () => {
     ['string(priority).padStart(3, "0")', '003'],
     ['due.getUTCFullYear()', 2026],
     ['file.ctime.toISOString().slice(0, 10)', '2026-01-01'],
+    ['("★").repeat(priority)', '★★★'],
+    ['tags.toReversed()[0]', 'q2'],
     ['missing', undefined],
     ['missing || "none"', 'none'],
   ])('%s', (expr, expected) => {
     expect(evaluator.evaluate(expr, makeNoteContext())).toEqual(expected);
   });
 
-  it('sorts a copy of a list property, not the one in the note', () => {
+  it.each([
+    ['tags.reverse()[0]', 'q2'], ['meta.items.sort()[0]', 1], ['note.meta.items.reverse()[0]', 2], ['matrix[0].sort()[0]', 1],
+    ['list(matrix[0]).reverse()[0]', 2], ['formula.rows.sort()[0]', 1], ['formula.rows.reverse()[0]', 2],
+  ])('%s leaves the list it is called on unchanged', (expr, expected) => {
     const context = makeNoteContext();
-    expect(evaluator.evaluate('tags.reverse()[0]', context)).toBe('q2');
-    expect(context.frontmatter.tags).toEqual(['project', 'q2']);
+    Object.assign(context.frontmatter, { meta: { items: [3, 1, 2] }, matrix: [[3, 1, 2]] });
+    context.formulas = { rows: [3, 1, 2] };
+    const before = JSON.stringify([context.frontmatter, context.formulas]);
+    expect(evaluator.evaluate(expr, context)).toBe(expected);
+    expect(JSON.stringify([context.frontmatter, context.formulas])).toBe(before);
+  });
+
+  it('a note property does not replace a function or object of the same name', () => {
+    const context = makeNoteContext();
+    Object.assign(context.frontmatter, { date: '2026-01-05', file: 'x', list: 'y', ' date': 'z', ' key': 'z' });
+    expect(evaluator.evaluate('(date(due) - date("2026-12-21")) / 86400000', context)).toBe(10);
+    expect(evaluator.evaluate('file.hasTag("project")', context)).toBe(true);
+    expect(evaluator.evaluate('list + note.file', context)).toBe('yx');
+    expect(evaluator.evaluate('tags[0]', context)).toBe('project');
+  });
+
+  it('a formula that returns all formulas can be turned into JSON', () => {
+    const context = makeNoteContext();
+    context.formulas = {};
+    context.formulas.all = evaluator.evaluate('formula', context);
+    expect(() => JSON.stringify(context.formulas)).not.toThrow();
   });
 });
