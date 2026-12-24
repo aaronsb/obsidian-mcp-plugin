@@ -6,19 +6,33 @@ import { SecureObsidianAPI } from '../../src/security';
 import { MCPIgnoreManager } from '../../src/security/mcp-ignore-manager';
 import { MCPServerPool } from '../../src/utils/mcp-server-pool';
 
-/** `file` stands for .mcpignore: null when there is none, 'locked' when it cannot be read. */
-async function connect(file: { state: { text: string; mtime: number } | null | 'locked' }) {
+type State = { text: string; mtime: number } | null;
+/** Stands for .mcpignore on disk. `state` is null when there is no file. */
+interface Disk { state: State; statFails?: boolean; readFails?: boolean; stuck?: boolean; written: string[]; checks: number }
+
+async function connect(disk: Disk) {
   const note = Object.assign(Object.create(TFile.prototype), {
     path: 'diary.md', name: 'diary.md', basename: 'diary', extension: 'md', stat: { size: 1, ctime: 0, mtime: 0 },
   }) as TFile;
-  const current = () => {
-    if (file.state === 'locked') throw Object.assign(new Error('busy'), { code: 'EBUSY' });
-    return file.state;
+  const busy = () => Object.assign(new Error('busy'), { code: 'EBUSY' });
+  const adapter = {
+    basePath: '/test/vault',
+    stat: async () => {
+      disk.checks++;
+      if (disk.stuck) await new Promise(() => undefined);
+      if (disk.statFails) throw busy();
+      return disk.state && { mtime: disk.state.mtime, size: disk.state.text.length };
+    },
+    read: async () => {
+      if (disk.readFails) throw busy();
+      return disk.state?.text ?? '';
+    },
+    write: async (_path: string, text: string) => { disk.written.push(text); disk.state = { text, mtime: (disk.state?.mtime ?? 0) + 1 }; },
   };
   const app = {
     vault: {
       configDir: '.obsidian', getName: () => 'Test',
-      adapter: { basePath: '/test/vault', stat: async () => current(), read: async () => current()?.text },
+      adapter,
       getAbstractFileByPath: (path: string) => (path === note.path ? note : null), getFileByPath: () => note,
       getFiles: () => [note], getMarkdownFiles: () => [note], read: async () => 'NOTE_TEXT', cachedRead: async () => 'NOTE_TEXT',
     },
@@ -33,8 +47,11 @@ async function connect(file: { state: { text: string; mtime: number } | null | '
   await pool.getOrCreateServer('s').connect(serverSide);
   const client = new Client({ name: 't', version: '1' });
   await client.connect(clientSide);
+  const read = async () => JSON.stringify(await client.callTool({ name: 'vault', arguments: { action: 'read', path: 'diary.md' } }));
   return {
-    canRead: async () => JSON.stringify(await client.callTool({ name: 'vault', arguments: { action: 'read', path: 'diary.md' } })).includes('NOTE_TEXT'),
+    ignoreManager,
+    read,
+    canRead: async () => (await read()).includes('NOTE_TEXT'),
     fileCount: async () => {
       const [entry] = (await client.readResource({ uri: 'obsidian://vault-info' })).contents;
       return (JSON.parse('text' in entry ? entry.text : '{}') as { files?: { total?: number } }).files?.total;
@@ -44,36 +61,107 @@ async function connect(file: { state: { text: string; mtime: number } | null | '
 }
 
 describe('a change to .mcpignore', () => {
-  const file: Parameters<typeof connect>[0] = { state: null };
+  const HIDE = 'diary.md';
+  let disk: Disk;
   let session: Awaited<ReturnType<typeof connect>>;
-  beforeEach(async () => { file.state = { text: '# nothing', mtime: 1 }; session = await connect(file); });
-  afterEach(() => session.close());
+  const start = async (state: State, more: Partial<Disk> = {}) => {
+    disk = { state, written: [], checks: 0, ...more };
+    session = await connect(disk);
+  };
+  afterEach(async () => { jest.restoreAllMocks(); await session.close(); });
 
   it('hides a note from the next request, and shows it again', async () => {
+    await start({ text: '# nothing', mtime: 1 });
     expect([await session.canRead(), await session.fileCount()]).toEqual([true, 1]);
-    file.state = { text: 'diary.md', mtime: 2 };
+    disk.state = { text: HIDE, mtime: 2 };
     expect(await session.fileCount()).toBe(0);
     expect(await session.canRead()).toBe(false);
-    file.state = { text: '', mtime: 3 };
+    disk.state = { text: '', mtime: 3 };
     expect(await session.canRead()).toBe(true);
   });
 
-  it('applies when the file is created and when it is deleted', async () => {
-    file.state = null;
+  it('is noticed when the date stays the same but the size does not, also with date 0', async () => {
+    await start({ text: '# nothing', mtime: 0 });
     expect(await session.canRead()).toBe(true);
-    file.state = { text: 'diary.md', mtime: 2 };
+    disk.state = { text: HIDE, mtime: 0 };
     expect(await session.canRead()).toBe(false);
-    file.state = null;
+  });
+
+  it.each(['statFails', 'readFails'] as const)('waits while the file cannot be read (%s), and is then applied', async (failure) => {
+    await start({ text: HIDE, mtime: 1 });
+    expect(await session.canRead()).toBe(false);
+    disk.state = { text: '# nothing', mtime: 2 };
+    disk[failure] = true;
+    expect(await session.canRead()).toBe(false);
+    await expect(session.ignoreManager.forceReload()).rejects.toThrow('busy');
+    expect(await session.canRead()).toBe(false);
+    disk[failure] = false;
     expect(await session.canRead()).toBe(true);
   });
 
-  it('keeps the last rules while the file cannot be read or is being replaced', async () => {
-    file.state = { text: 'diary.md', mtime: 2 };
+  it.each(['statFails', 'readFails'] as const)('refuses requests while the file has never been read (%s)', async (failure) => {
+    await start({ text: HIDE, mtime: 1 }, { [failure]: true });
+    expect(await session.read()).toContain('.mcpignore cannot be read');
+    await expect(session.fileCount()).rejects.toThrow('.mcpignore cannot be read');
+    disk[failure] = false;
     expect(await session.canRead()).toBe(false);
-    file.state = 'locked';
+    expect(await session.fileCount()).toBe(0);
+  });
+
+  it('is applied only when the save is complete', async () => {
+    await start({ text: HIDE, mtime: 1 });
     expect(await session.canRead()).toBe(false);
-    file.state = null;
-    setTimeout(() => { file.state = { text: 'diary.md', mtime: 3 }; }, 50);
+    disk.state = { text: '', mtime: Date.now() };
+    setTimeout(() => { disk.state = { text: `# more\n${HIDE}`, mtime: Date.now() }; }, 60);
+    expect(await session.canRead()).toBe(false);
+  });
+
+  it('drops the rules of a deleted file after a while, or at once on request', async () => {
+    await start({ text: HIDE, mtime: 1 });
+    expect(await session.canRead()).toBe(false);
+    disk.state = null;
+    expect(await session.canRead()).toBe(false);
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 11_000);
+    expect(await session.canRead()).toBe(true);
+    clock.mockRestore();
+    disk.state = { text: HIDE, mtime: 5 };
+    expect(await session.canRead()).toBe(false);
+    disk.state = null;
+    await session.ignoreManager.forceReload();
+    expect(await session.canRead()).toBe(true);
+  });
+
+  it('answers with the last rules when the drive does not respond', async () => {
+    await start({ text: HIDE, mtime: 1 });
+    expect(await session.canRead()).toBe(false);
+    disk.stuck = true;
+    const begin = Date.now();
+    expect(await Promise.all([session.canRead(), session.canRead(), session.canRead()])).toEqual([false, false, false]);
+    expect(Date.now() - begin).toBeLessThan(4500);
+  });
+
+  it('is found by a request that arrives while an earlier check runs, and checks are shared', async () => {
+    await start({ text: '# nothing', mtime: 1 });
+    await session.canRead();
+    disk.checks = 0;
+    const early = session.ignoreManager.loadIgnoreFile();
+    disk.state = { text: HIDE, mtime: 2 };
+    await Promise.all([early, ...Array.from({ length: 20 }, () => session.ignoreManager.loadIgnoreFile())]);
+    expect(session.ignoreManager.isExcluded('diary.md')).toBe(true);
+    expect(disk.checks).toBeLessThanOrEqual(4);
+  });
+
+  it('from the context menu keeps the rules that are there', async () => {
+    await start({ text: `${HIDE}\n`, mtime: 1 });
+    for (const failure of ['statFails', 'readFails'] as const) {
+      disk[failure] = true;
+      await expect(session.ignoreManager.addPattern('work/')).rejects.toThrow('busy');
+      disk[failure] = false;
+    }
+    expect(disk.written).toEqual([]);
+    await session.ignoreManager.addPattern('work/');
+    expect(disk.written).toEqual([`${HIDE}\nwork/\n`]);
     expect(await session.canRead()).toBe(false);
   });
 });
