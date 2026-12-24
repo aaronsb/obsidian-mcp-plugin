@@ -322,6 +322,19 @@ Another paragraph.`;
       expect(result.success).toBe(true);
       expect(mockVault.modify).toHaveBeenCalledWith(mockFile, expectedContent);
     });
+
+    it('should append $ patterns to a block literally', async () => {
+      mockVault.read.mockResolvedValue('A paragraph. ^myblock\ntail');
+
+      await api.patchVaultFile('test.md', {
+        targetType: 'block',
+        target: 'myblock',
+        operation: 'append',
+        content: "$$x$$ $& $' $`"
+      });
+
+      expect(mockVault.modify).toHaveBeenCalledWith(mockFile, "A paragraph. $$x$$ $& $' $` ^myblock\ntail");
+    });
   });
 
   describe('Legacy Patch Operations', () => {

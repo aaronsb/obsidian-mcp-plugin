@@ -50,7 +50,7 @@ export async function performWindowEdit(
   
   // Try exact match first
   if (content.includes(oldText)) {
-    const newContent = content.replace(oldText, newText);
+    const newContent = content.replace(oldText, () => newText);
     await api.updateFile(path, newContent);
     
     return {
