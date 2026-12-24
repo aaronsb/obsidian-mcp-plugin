@@ -26,7 +26,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { App, TFile } from 'obsidian';
 import { MCPServerPool } from '../../src/utils/mcp-server-pool';
-import { SecureObsidianAPI, SecurityError, VaultSecurityManager } from '../../src/security';
+import { OperationType, SecureObsidianAPI, SecurityError, VaultSecurityManager } from '../../src/security';
 import type { SecuritySettings } from '../../src/security';
 import { MCPIgnoreManager } from '../../src/security/mcp-ignore-manager';
 import { Debug } from '../../src/utils/debug';
@@ -746,6 +746,14 @@ describe('obsidian://vault-info path checks (#362)', () => {
       const manager = makeManager({ blockedPaths: ['private/*'] });
       expect(manager.isPathReadable('private\\diary.md')).toBe(false);
       expect(manager.isPathReadable('notes\\today.md')).toBe(true);
+    });
+
+    it.each(['./private/a.md', 'notes/./../private/a.md', 'private\\a.md'])('blocks operations from and to %s', async (path) => {
+      const manager = makeManager({ blockedPaths: ['private/*'] });
+      const type = OperationType.MOVE;
+      await expect(manager.validateOperation({ type, path, targetPath: 'notes/a.md' })).rejects.toThrow(SecurityError);
+      await expect(manager.validateOperation({ type, path: 'notes/a.md', targetPath: path })).rejects.toThrow(SecurityError);
+      await expect(manager.validateOperation({ type, path: 'notes/a.md', targetPath: 'notes/b.md' })).resolves.toBeDefined();
     });
 
     it('normalizes leading ./ before checking allowedPaths', () => {
