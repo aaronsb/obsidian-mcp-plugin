@@ -8,7 +8,7 @@ import { SemanticRouter } from '../../src/semantic/router';
 import { SecurityError } from '../../src/security';
 import { ObsidianAPI } from '../../src/utils/obsidian-api';
 
-function vaultWith(contents: Record<string, string>, { readOnly = false } = {}) {
+function vaultWith(contents: Record<string, string>, { refuses }: { refuses?: (path: string) => boolean } = {}) {
   const entries = new Map<string, TFile | TFolder>();
   const folder = (path: string): TFolder => {
     const found = entries.get(path);
@@ -38,7 +38,7 @@ function vaultWith(contents: Record<string, string>, { readOnly = false } = {}) 
       getFiles: () => [...entries.values()].filter((entry) => entry instanceof TFile),
       read, cachedRead: read, 
       create: async (path: string, text: string) => {
-        if (readOnly) throw new SecurityError('Read-only mode is on');
+        if (refuses?.(path)) throw new SecurityError('Refused by a rule');
         if (entries.has(path)) throw new Error('File already exists.');
         return add(path, text);
       },
@@ -87,8 +87,27 @@ describe('readable output of the vault file operations', () => {
   });
 
   it('copy of a folder says why it was refused', async () => {
-    const vault = vaultWith({ 'work/a.md': 'a' }, { readOnly: true });
-    expect(await vault.error('copy', { path: 'work', destination: 'archive' })).toBe('Read-only mode is on');
+    const vault = vaultWith({ 'work/a.md': 'a' }, { refuses: () => true });
+    expect(await vault.error('copy', { path: 'work', destination: 'archive' })).toBe('Refused by a rule');
+  });
+
+  it('copy of a folder goes on after a refused file, also when that file comes first', async () => {
+    const vault = vaultWith({ 'work/a.md': 'a', 'work/b.md': 'b' }, { refuses: (path) => path === 'archive/a.md' });
+    const text = await vault('copy', { path: 'work', destination: 'archive' });
+    expect(text).toMatch(/Files copied\W+1/);
+    expect(text).toContain('Not copied (1)\n- work/a.md');
+  });
+
+  it.each(['work/z', './work/z/', 'work//backup'])('refuses to copy a folder into itself as %s', async (destination) => {
+    const vault = vaultWith({ 'work/a.md': 'a' });
+    expect(await vault.error('copy', { path: 'work', destination, overwrite: true })).toContain('into itself');
+    expect(await vault('copy', { path: 'work', destination: 'work-2' })).toContain('Successfully copied.');
+  });
+
+  it('a copy that stops at an existing file says what it already copied', async () => {
+    const vault = vaultWith({ 'work/a.md': 'a', 'work/b.md': 'b', 'archive/b.md': 'old' });
+    expect(await vault.error('copy', { path: 'work', destination: 'archive' }))
+      .toBe('Destination already exists: archive/b.md. Set overwrite=true to replace. Copied before stopping: 1 file(s).');
   });
 
   it.each([['a file', 'work/a.md', 'archive/a.md'], ['a folder', 'work', 'archive']])(

@@ -958,10 +958,17 @@ async function copyFile(ctx: RouterContext, path: string, destination: string, o
 async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, destPath: string, overwrite: boolean): Promise<unknown> {
     const copiedFiles: string[] = [];
     const skippedFiles: string[] = [];
-    
+    let refusal: SecurityError | undefined;
+
+    // Such a copy would copy its own result, one level deeper each time it is repeated.
+    const plain = (path: string) => path.split(/[/\\]+/).filter((part) => part && part !== '.').map((part) => `${part}/`).join('');
+    if (plain(destPath) !== plain(sourcePath) && plain(destPath).startsWith(plain(sourcePath))) {
+      throw new Error(`Cannot copy ${sourcePath} into itself: ${destPath}`);
+    }
+
     const copyDir = async (srcDir: string, destDir: string) => {
       // Use listFilesPaginated to get both files and directories. Every page is
-      // read before anything is written, since copying can change the listing.
+      // read before this folder is copied, since copying can change the listing.
       const first = await ctx.api.listFilesPaginated(srcDir, 1, 1000);
       const items = first.files;
       for (let page = 2; page <= first.totalPages; page++) {
@@ -989,9 +996,11 @@ async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, de
             await writeCopy(ctx, destFilePath, sourceFile.content, overwrite);
             copiedFiles.push(destFilePath);
           } catch (error: unknown) {
-            if (error instanceof DestinationExistsError) throw error;
-            // Nothing is copied yet, so the refusal is the whole answer, as in read-only mode.
-            if (error instanceof SecurityError && copiedFiles.length === 0) throw error;
+            if (error instanceof DestinationExistsError) {
+              throw copiedFiles.length === 0 ? error
+                : new Error(`${error.message} Copied before stopping: ${copiedFiles.length} file(s).`);
+            }
+            if (error instanceof SecurityError) refusal ??= error;
             // Log other errors but continue
             const errMsg = error instanceof Error ? error.message : String(error);
             Debug.warn(`Failed to copy ${srcPath}: ${errMsg}`);
@@ -1002,6 +1011,8 @@ async function copyDirectoryRecursive(ctx: RouterContext, sourcePath: string, de
     };
     
     await copyDir(sourcePath, destPath);
+    // When a refusal is why nothing was copied, it is the answer, as in read-only mode.
+    if (refusal && copiedFiles.length === 0) throw refusal;
     
     return {
       success: copiedFiles.length > 0 || skippedFiles.length === 0,
