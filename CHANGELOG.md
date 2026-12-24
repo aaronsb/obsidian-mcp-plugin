@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ⚠️ BREAKING: `vault.read` is now **faithful by default** (ADR-203, [#133](https://github.com/aaronsb/obsidian-mcp-plugin/issues/133)). It returns the **complete, byte-exact file source** (no more newline-flattened fragments) when the file fits a ~50k-char budget. Large files return a **verbatim page 1 with absolute line bookends** (`page=N` to continue) instead of a context-breaking raw dump. `returnFullFile: true` is the explicit whole-large-file override; `query`/`strategy`/`maxFragments` still return semantic fragments. The structured envelope no longer double-encodes the body. Clients that relied on the old fragmented default should pass fragment params explicitly.
 
 ### Security
+- Expressions in `.base` files can no longer run code. A crafted filter or formula could get past the evaluator's check of member names and run any JavaScript inside Obsidian. Expressions can now call only a fixed list of functions and methods.
 - Paths that start with `file:` are refused. Obsidian on desktop resolves them to files anywhere on the computer, so a connected client could read, and with write permission change, files outside the vault.
 - Every action now applies `.mcpignore` and the other path rules. Bases, Dataview, graph search, paged folder lists, `./` paths, folder copies and the active-note view could show excluded notes.
 - Dataview `csv()` reads only CSV files in the vault, no longer web addresses or files elsewhere on disk.

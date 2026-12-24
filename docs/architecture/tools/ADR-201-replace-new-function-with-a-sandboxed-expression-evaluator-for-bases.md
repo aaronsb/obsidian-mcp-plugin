@@ -107,3 +107,16 @@ Recommendation.
   for a bounded expression language; materially more complexity and
   lifecycle/perf cost than a grammar-restricted evaluator, with no
   functional gain over it.
+
+## Update, 2026-12-23
+
+The library chosen, expression-eval, has no access to globals, but it reads any
+member and calls any function an expression names. A denylist of member names in
+front of it was bypassed with an object used as a computed key, whose text
+changed between the check and the read.
+
+The library still parses and evaluates. The parsed expression is now restricted
+before evaluation: calls only to listed functions and methods, computed keys
+reduced once to text or a number, and unknown node types refused. Some
+expressions that used to work are refused, such as calls to methods that are not
+on the list and `tags.map(...)`.
