@@ -179,6 +179,22 @@ describe('edit operation dispatch (router -> operations/edit.ts)', () => {
     expect(api.files.get('a.md')).toBe('L1\nBUFFERED');
   });
 
+  it.each([
+    ['replace', 'L1\n\nL3'],
+    ['before', 'L1\n\nL2\nL3'],
+    ['after', 'L1\nL2\n\nL3']
+  ])('at_line %s writes empty content, not the buffer', async (mode, expected) => {
+    const { router, api } = setup({ 'a.md': 'L1\nL2\nL3' });
+    ContentBufferManager.getInstance().store('old buffered text');
+    const response = await router.route({
+      operation: 'edit',
+      action: 'at_line',
+      params: { path: 'a.md', lineNumber: 2, mode, content: '' }
+    });
+    expect(response.error).toBeUndefined();
+    expect(api.files.get('a.md')).toBe(expected);
+  });
+
   it('at_line without content or a buffer is rejected', async () => {
     const { router } = setup({ 'a.md': 'L1' });
     const response = await router.route({
