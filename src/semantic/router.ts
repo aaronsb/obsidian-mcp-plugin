@@ -1,3 +1,4 @@
+import { readableApp } from '../security/readable-app';
 import { ObsidianAPI } from '../utils/obsidian-api';
 import {
   SemanticResponse,
@@ -48,9 +49,12 @@ export class SemanticRouter implements RouterContext {
     this.fragmentRetriever = new UniversalFragmentRetriever();
     this.validator = new InputValidator();
     if (app) {
-      this.graphSearchTool = new GraphSearchTool(api, app);
-      this.graphSearchTraversalTool = new GraphSearchTraversalTool(app, api);
-      this.graphTagTool = new GraphTagTool(app, api);
+      // Graph tools explore the vault on their own, so excluded files must not exist for them.
+      // A router serves one tool call, so the view may keep its link table.
+      const readable = readableApp(app, api, { keepLinks: true });
+      this.graphSearchTool = new GraphSearchTool(api, readable);
+      this.graphSearchTraversalTool = new GraphSearchTraversalTool(readable, api);
+      this.graphTagTool = new GraphTagTool(readable, api);
     }
     this.loadConfig();
   }

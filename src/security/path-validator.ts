@@ -13,6 +13,23 @@ export class SecurityError extends Error {
 }
 
 /**
+ * True for a path that names something outside the vault by URL scheme.
+ *
+ * On desktop, Obsidian turns `file:/any/path` into a file object for that place
+ * on disk, and its vault methods then read and write it. Such a path has no
+ * leading slash, so it looks relative and appears to resolve inside the vault.
+ * Leading `./`, slashes and spaces are ignored, since normalizing removes them.
+ *
+ * Obsidian recognises exactly `file:`. Other capitals are refused only before a
+ * slash, because `File: budget.md` and `TODO:/a.md` are ordinary names on macOS
+ * and Linux.
+ */
+export function isExternalPath(path: string): boolean {
+	const start = path.replace(/^(?:[\s\u00a0\u202f/\\]|\.[/\\])+/, '');
+	return start.startsWith('file:') || /^file:[/\\]/i.test(start);
+}
+
+/**
  * Industry-standard path validation following OWASP guidelines
  * Implements multiple defense layers to prevent path traversal attacks
  */
@@ -77,20 +94,24 @@ export class SecurePathValidator {
 	}
 
 	/**
-	 * Pure in-memory lexical validation and normalization (Layers 1-7 of
-	 * `validatePath`, without filesystem `existsSync`/`realpathSync` calls).
+	 * The normalized form of a path taken from the vault's own index, for
+	 * comparing with path rules, or `null` when it is not a path in the vault.
+	 * Makes no filesystem calls.
 	 *
-	 * Rejects non-string, empty/whitespace-only, dangerous-pattern, absolute,
-	 * and vault-escaping paths; returns the normalized vault-relative POSIX
-	 * path or `null` when invalid.
+	 * Unlike `validatePath`, it does not refuse text that merely looks like an
+	 * attack, because real names contain it: the folder `Ideas...` gives
+	 * `Ideas.../a.md`, which contains `../`. Whatever the path resolves to is
+	 * still checked.
 	 */
-	validatePathLexical(userPath: string): string | null {
-		if (!userPath || typeof userPath !== 'string' || userPath.trim().length === 0) {
+	normalizeIndexedPath(filePath: string): string | null {
+		if (!filePath || typeof filePath !== 'string' || filePath.trim().length === 0) {
+			return null;
+		}
+		if (filePath.includes('\0') || filePath.startsWith('/') || isExternalPath(filePath)) {
 			return null;
 		}
 		try {
-			const normalized = this.resolveLexical(userPath);
-			return this.toVaultRelativePosix(normalized);
+			return this.toVaultRelativePosix(this.resolveInVault(filePath));
 		} catch (error) {
 			if (error instanceof SecurityError) {
 				return null;
@@ -115,10 +136,15 @@ export class SecurePathValidator {
 		}
 
 		// Layer 3: Path type validation - Reject absolute paths
-		if (this.isAbsolutePath(userPath)) {
+		if (this.isAbsolutePath(userPath) || isExternalPath(userPath)) {
 			throw new SecurityError('Absolute paths are not allowed', 'ABSOLUTE_PATH');
 		}
 
+		return this.resolveInVault(userPath);
+	}
+
+	/** Layers 4-7: the normalized absolute path, which must be in the vault. */
+	private resolveInVault(userPath: string): string {
 		// Layer 4: Obsidian normalization - Use framework's built-in normalizer
 		// This handles things like converting backslashes to forward slashes
 		const obsidianNormalized = normalizePath(userPath);
@@ -147,7 +173,14 @@ export class SecurePathValidator {
 		}
 
 		// Convert to forward slashes for Obsidian
-		return relativePath.split(path.sep).join('/');
+		const vaultPath = relativePath.split(path.sep).join('/');
+
+		// Checked again on the result, because resolving can uncover a scheme
+		// that was not at the start: `notes/./../file:/etc/hosts`.
+		if (isExternalPath(vaultPath)) {
+			throw new SecurityError('Absolute paths are not allowed', 'ABSOLUTE_PATH');
+		}
+		return vaultPath;
 	}
 
 	/**

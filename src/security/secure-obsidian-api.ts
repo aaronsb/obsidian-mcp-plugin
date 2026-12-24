@@ -138,7 +138,7 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	/**
 	 * Vault file counts for `obsidian://vault-info`, excluding `.mcpignore`d
 	 * paths, `blockedPaths`, the config directory, and paths outside any
-	 * configured allowlist/sandbox so counts match what the client can read.
+	 * configured allowlist/sandbox, so counts match what the client is shown.
 	 */
 	getVaultFileCounts(): VaultFileCounts {
 		const visibleFiles = this.getApp().vault
@@ -179,11 +179,19 @@ export class SecureObsidianAPI extends ObsidianAPI {
 				extension: activeFile.extension
 			}
 			: null;
-		await this.security.validateOperation({
-			type,
-			...(before !== undefined ? { path: before } : {}),
-			context: { method, ...context }
-		});
+		try {
+			await this.security.validateOperation({
+				type,
+				...(before !== undefined ? { path: before } : {}),
+				context: { method, ...context }
+			});
+		} catch (error) {
+			// The agent gave no path, so the refusal must not tell it which file is open.
+			if (error instanceof SecurityError && before !== undefined && error.message.includes(before)) {
+				throw new SecurityError('The path rules do not allow this for the active file', error.code);
+			}
+			throw error;
+		}
 		const after = this.getApp().workspace?.getActiveFile?.()?.path;
 		if (after !== before || (activeFile && activeFile.path !== before)) {
 			throw new SecurityError(
@@ -320,6 +328,37 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	// They would need to be implemented in the base class first
 
 	// Bases
+
+	canRead(path: string): boolean {
+		return path === '/' || this.security.isPathReadable(path);
+	}
+
+	hasPathRules(): boolean {
+		return super.hasPathRules() || this.security.hasPathSettings();
+	}
+
+	// Bases. The base file is checked here; canRead() filters the notes it matches.
+
+	private async validateBaseRead(path: string, method: string): Promise<string> {
+		const validated = await this.security.validateOperation({
+			type: OperationType.READ,
+			path,
+			context: { method }
+		});
+		return validated.path!;
+	}
+
+	async readBase(path: string): ReturnType<ObsidianAPI['readBase']> {
+		return super.readBase(await this.validateBaseRead(path, 'readBase'));
+	}
+
+	async queryBase(path: string, viewName?: string): ReturnType<ObsidianAPI['queryBase']> {
+		return super.queryBase(await this.validateBaseRead(path, 'queryBase'), viewName);
+	}
+
+	async exportBase(path: string, format: 'csv' | 'json' | 'markdown', viewName?: string): Promise<string> {
+		return super.exportBase(await this.validateBaseRead(path, 'exportBase'), format, viewName);
+	}
 
 	/**
 	 * Routes base creation through the security layer.

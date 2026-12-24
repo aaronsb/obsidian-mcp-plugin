@@ -26,7 +26,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { App, TFile } from 'obsidian';
 import { MCPServerPool } from '../../src/utils/mcp-server-pool';
-import { SecureObsidianAPI, SecurityError, VaultSecurityManager } from '../../src/security';
+import { OperationType, SecureObsidianAPI, SecurityError, VaultSecurityManager } from '../../src/security';
 import type { SecuritySettings } from '../../src/security';
 import { MCPIgnoreManager } from '../../src/security/mcp-ignore-manager';
 import { Debug } from '../../src/utils/debug';
@@ -723,6 +723,19 @@ describe('obsidian://vault-info path checks (#362)', () => {
       expect(manager.isPathReadable(null as unknown as string)).toBe(false);
     });
 
+    it.each(['Ideas.../a.md', 'Wait..../b.md', 'TODO:/a.md', 'File: budget.md', '100%00.md', 'app:/x.md'])(
+      'accepts the ordinary name %s, and still applies the rules to it', (path) => {
+        expect(makeManager().isPathReadable(path)).toBe(true);
+        expect(makeManager({ blockedPaths: [path] }).isPathReadable(path)).toBe(false);
+      });
+
+    it.each(['strict', 'disabled'] as const)('refuses a file: path with validation %s', (pathValidation) => {
+      const manager = makeManager({ pathValidation });
+      for (const path of ['file:/etc/passwd', 'file:etc/passwd', 'FILE:/etc/passwd', './file:/etc/passwd']) {
+        expect({ path, readable: manager.isPathReadable(path) }).toEqual({ path, readable: false });
+      }
+    });
+
     it('blocks .mcpignore bypass forms (./.mcpignore and notes/../.mcpignore)', () => {
       const manager = makeManager();
       expect(manager.isPathReadable('./.mcpignore')).toBe(false);
@@ -733,6 +746,14 @@ describe('obsidian://vault-info path checks (#362)', () => {
       const manager = makeManager({ blockedPaths: ['private/*'] });
       expect(manager.isPathReadable('private\\diary.md')).toBe(false);
       expect(manager.isPathReadable('notes\\today.md')).toBe(true);
+    });
+
+    it.each(['./private/a.md', 'notes/./../private/a.md', 'private\\a.md'])('blocks operations from and to %s', async (path) => {
+      const manager = makeManager({ blockedPaths: ['private/*'] });
+      const type = OperationType.MOVE;
+      await expect(manager.validateOperation({ type, path, targetPath: 'notes/a.md' })).rejects.toThrow(SecurityError);
+      await expect(manager.validateOperation({ type, path: 'notes/a.md', targetPath: path })).rejects.toThrow(SecurityError);
+      await expect(manager.validateOperation({ type, path: 'notes/a.md', targetPath: 'notes/b.md' })).resolves.toBeDefined();
     });
 
     it('normalizes leading ./ before checking allowedPaths', () => {

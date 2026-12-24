@@ -212,6 +212,11 @@ class MockDataviewAPI {
 class MockObsidianAPI {
   constructor(private app: MockApp) {}
 
+  // No path rules, so the tool uses the API as it is. path-exclusion-matrix covers the rest.
+  hasPathRules() {
+    return false;
+  }
+
   getApp() {
     return this.app;
   }
@@ -378,7 +383,7 @@ describe('Dataview Integration', () => {
         }]
       })) as any;
 
-      const result = tool.listPages() as any;
+      const result = await tool.listPages() as any;
       expect(result.success).toBe(true);
       expect(result.pages[0].created).toBe('2026-01-02T03:04:05.000Z');
       expect(result.pages[0].modified).toBe('2026-01-02T03:04:06.000Z');
@@ -410,7 +415,7 @@ describe('Dataview Integration', () => {
         aliases: { array: () => [] }
       } as any : null;
 
-      const result = tool.getPageMetadata('Luxon.md') as any;
+      const result = await tool.getPageMetadata('Luxon.md') as any;
       expect(result.success).toBe(true);
       expect(result.metadata.file.created).toBe('2026-01-02T03:04:05.000Z');
       expect(result.metadata.file.modified).toBe('2026-01-02T03:04:06.000Z');
@@ -502,12 +507,12 @@ describe('Dataview Integration', () => {
   // were force-cast into the {values} query formatter. These exercise the full
   // producer → formatResponse() path with the real Dataview producer shapes.
   describe('Formatted output (#220)', () => {
-    test('dataview.list renders page paths and count, not "No results found"', () => {
+    test('dataview.list renders page paths and count, not "No results found"', async () => {
       const app = new MockApp(true, true);
       const api = new MockObsidianAPI(app);
       const tool = new DataviewTool(api as any);
 
-      const output = formatResponse('dataview', 'list', tool.listPages('#tag'), false);
+      const output = formatResponse('dataview', 'list', await tool.listPages('#tag'), false);
 
       expect(output).toContain('Dataview: Pages');
       expect(output).not.toContain('No results found');
@@ -516,12 +521,12 @@ describe('Dataview Integration', () => {
       expect(output).toContain('Note2.md');
     });
 
-    test('dataview.metadata renders page metadata and frontmatter, not "No results found"', () => {
+    test('dataview.metadata renders page metadata and frontmatter, not "No results found"', async () => {
       const app = new MockApp(true, true);
       const api = new MockObsidianAPI(app);
       const tool = new DataviewTool(api as any);
 
-      const output = formatResponse('dataview', 'metadata', tool.getPageMetadata('Note1.md'), false);
+      const output = formatResponse('dataview', 'metadata', await tool.getPageMetadata('Note1.md'), false);
 
       expect(output).toContain('Dataview: Metadata');
       expect(output).not.toContain('No results found');
@@ -531,7 +536,7 @@ describe('Dataview Integration', () => {
       expect(output).toContain('high');
     });
 
-    test('dataview.list surfaces a producer failure instead of a false "No results found"', () => {
+    test('dataview.list surfaces a producer failure instead of a false "No results found"', async () => {
       const app = new MockApp(true, true);
       const api = new MockObsidianAPI(app);
       const tool = new DataviewTool(api as any);
@@ -539,20 +544,20 @@ describe('Dataview Integration', () => {
       const dvApi = (app.plugins.plugins['dataview']).api as MockDataviewAPI;
       dvApi.pages = (() => { throw new Error('bad source'); });
 
-      const output = formatResponse('dataview', 'list', tool.listPages('nonsense'), false);
+      const output = formatResponse('dataview', 'list', await tool.listPages('nonsense'), false);
 
       expect(output).toContain('Query failed');
       expect(output).toContain('bad source');
       expect(output).not.toContain('No results found');
     });
 
-    test('dataview.metadata surfaces a page-not-found failure', () => {
+    test('dataview.metadata surfaces a page-not-found failure', async () => {
       const app = new MockApp(true, true);
       const api = new MockObsidianAPI(app);
       const tool = new DataviewTool(api as any);
 
       // page() returns null for an unknown path → producer returns {success:false, error}
-      const output = formatResponse('dataview', 'metadata', tool.getPageMetadata('Missing.md'), false);
+      const output = formatResponse('dataview', 'metadata', await tool.getPageMetadata('Missing.md'), false);
 
       expect(output).toContain('Dataview: Metadata');
       expect(output).toContain('Missing.md');
