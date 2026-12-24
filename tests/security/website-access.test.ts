@@ -1,4 +1,5 @@
 /** A real server on loopback, asked the way a web page in the user's browser would ask. */
+import { request } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { App } from 'obsidian';
 import { MCPHttpServer } from '../../src/mcp-server';
@@ -31,22 +32,24 @@ describe('a server without authentication', () => {
   });
   afterEach(() => server.stop());
 
-  const initialize = (origin?: string) => fetch(url, {
-    method: 'POST', body: JSON.stringify(INITIALIZE),
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(origin && { Origin: origin }) },
+  const initialize = (origin?: string) => new Promise<{ status?: number; session?: unknown; text: string }>((resolve, reject) => {
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(origin && { Origin: origin }) };
+    request(url, { method: 'POST', headers }, (response) => {
+      let text = '';
+      response.on('data', (chunk) => { text += String(chunk); });
+      response.on('end', () => resolve({ status: response.statusCode, session: response.headers['mcp-session-id'], text }));
+    }).on('error', reject).end(JSON.stringify(INITIALIZE));
   });
 
   it('gives a website no session, and says what to do', async () => {
-    const response = await initialize('https://evil.example');
-    expect(response.status).toBe(403);
-    expect(response.headers.get('mcp-session-id')).toBeNull();
-    expect(await response.text()).toContain('Turn authentication on');
+    const { status, session, text } = await initialize('https://evil.example');
+    expect({ status, session }).toEqual({ status: 403, session: undefined });
+    expect(text).toContain('Turn authentication on');
   });
 
   it.each([undefined, 'http://localhost:6274'])('still serves a client with origin %s', async (origin) => {
-    const response = await initialize(origin);
-    expect(response.status).toBe(200);
-    expect(response.headers.get('mcp-session-id')).toBeTruthy();
-    await response.body?.cancel();
+    const { status, session } = await initialize(origin);
+    expect(status).toBe(200);
+    expect(session).toBeTruthy();
   });
 });
