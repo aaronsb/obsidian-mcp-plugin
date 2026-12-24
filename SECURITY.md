@@ -19,7 +19,7 @@ Versions before 0.13.3 have two known problems, described in the [0.13.3 release
 - **Network:** the server listens only on your own computer unless you change that in the settings.
 - **Authentication:** clients need the API key, which is created on first start.
 - **Paths:** file operations are limited to the vault. Obsidian's configuration folder is refused, because it holds plugin settings and code.
-- **Exclusions:** notes matched by `.mcpignore` are hidden from every tool. `readonly:` rules let agents read a note but not change it.
+- **Exclusions:** when you turn on path exclusions, notes matched by `.mcpignore` are hidden from every tool. `readonly:` rules let agents read a note but not change it.
 - **Read-only mode:** one setting refuses every change.
 - **Commands:** agents can run only the Obsidian commands you have put on the allowlist.
 
