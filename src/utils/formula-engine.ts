@@ -6,12 +6,11 @@ import { BasesReference } from './bases-reference';
 
 /**
  * Evaluates formula expressions for Bases
- * Handles formula dependencies and caching
+ * Results are not cached: they depend on the note, the other formulas and the time.
  */
 export class FormulaEngine {
   private app: App;
   private expressionEvaluator: ExpressionEvaluator;
-  private formulaCache: Map<string, unknown> = new Map();
 
   constructor(app: App) {
     this.app = app;
@@ -22,20 +21,8 @@ export class FormulaEngine {
    * Evaluate a formula expression
    */
   async evaluate(expression: string, context: NoteContext): Promise<unknown> {
-    // Check cache first
-    const cacheKey = `${context.file.path}:${expression}`;
-    if (this.formulaCache.has(cacheKey)) {
-      return this.formulaCache.get(cacheKey);
-    }
-
     try {
-      // Evaluate the expression
-      const result = await this.expressionEvaluator.evaluate(expression, context);
-      
-      // Cache the result
-      this.formulaCache.set(cacheKey, result);
-      
-      return result;
+      return await this.expressionEvaluator.evaluate(expression, context);
     } catch (error) {
       const errorHint = BasesReference.getErrorHint(error as Error, { expression });
       
@@ -48,24 +35,6 @@ export class FormulaEngine {
       }
       
       return null;
-    }
-  }
-
-  /**
-   * Clear the formula cache
-   */
-  clearCache(): void {
-    this.formulaCache.clear();
-  }
-
-  /**
-   * Clear cache for a specific file
-   */
-  clearFileCache(filePath: string): void {
-    for (const key of this.formulaCache.keys()) {
-      if (key.startsWith(filePath + ':')) {
-        this.formulaCache.delete(key);
-      }
     }
   }
 }
