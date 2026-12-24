@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `vault.split` lists the files it created instead of raw JSON under a "Formatter error" line ([#402](https://github.com/aaronsb/obsidian-mcp-plugin/issues/402)). `vault.copy` of a folder names the destination, the number of files copied and the files it left out, and copies folders with more than 1,000 files whole.
+- `vault.copy` with `overwrite` works when the destination does not exist yet, and a refused copy says why instead of "Source not found".
 - `bases.list`, `bases.read`, `bases.query` and `bases.view` now return readable output instead of raw JSON under a "Formatter error" line ([#391](https://github.com/aaronsb/obsidian-mcp-plugin/issues/391)).
 - `bases.query` and `bases.view` show the properties the view's `order` names, keep the total on large results, and say when the view's limit may hide notes. `bases.read` shows each view's settings.
 - `MCPHttpServer.stop()` now releases its session-manager timer and connection-pool resources even when the server was constructed but never started, fixing the leaked intervals reported in [#352](https://github.com/aaronsb/obsidian-mcp-plugin/issues/352).
