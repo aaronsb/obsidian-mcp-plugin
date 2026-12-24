@@ -102,12 +102,54 @@ export class PluginSettingTab {
   constructor(app: App, plugin: Plugin) {}
 }
 
+export class Modal {}
+
+export class FuzzySuggestModal extends Modal {}
+
+export class TextComponent {
+  inputEl = { value: '' };
+  private changed?: (value: string) => unknown;
+
+  setPlaceholder(placeholder: string) { return this; }
+  setValue(value: string) { this.inputEl.value = value; return this; }
+  onChange(cb: (value: string) => unknown) { this.changed = cb; return this; }
+
+  /** Not in Obsidian: enters a value the way a user would. */
+  type(value: string): void {
+    this.setValue(value);
+    this.changed?.(value);
+  }
+}
+
+export class ButtonComponent {
+  buttonEl = { classList: { add: jest.fn(), remove: jest.fn() } };
+  private clicked?: () => unknown;
+
+  setButtonText(text: string) { return this; }
+  setClass(cls: string) { return this; }
+  onClick(cb: () => unknown) { this.clicked = cb; return this; }
+
+  /** Not in Obsidian: clicks the button and waits for its handler. */
+  async click(): Promise<void> {
+    await this.clicked?.();
+  }
+}
+
 export class Setting {
+  components: unknown[] = [];
+
   constructor(containerEl: any) {}
   setName(name: string) { return this; }
   setDesc(desc: string) { return this; }
   addToggle(cb: any) { return this; }
-  addText(cb: any) { return this; }
+  addText(cb: any) { return this.add(new TextComponent(), cb); }
+  addButton(cb: any) { return this.add(new ButtonComponent(), cb); }
+
+  private add(component: unknown, cb: any) {
+    this.components.push(component);
+    cb(component);
+    return this;
+  }
 }
 
 export function normalizePath(path: string): string {
