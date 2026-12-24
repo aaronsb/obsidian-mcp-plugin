@@ -63,32 +63,48 @@ export class MCPIgnoreManager {
   }
 
   /**
-   * Load and parse the .mcpignore file
+   * Bring the rules up to date with the .mcpignore file. Cheap when the file has
+   * not changed, so it runs before every client request.
+   *
+   * A file that cannot be read leaves the last rules in force. Clearing them
+   * would show every excluded note while an editor or a sync tool has the file.
    */
   async loadIgnoreFile(): Promise<void> {
     if (!this.isEnabled) return;
 
     try {
-      const adapter = this.app.vault.adapter;
-      const stat = await adapter.stat(this.ignorePath);
-      
-      // Only reload if file has been modified
-      if (stat && stat.mtime === this.lastModified) {
+      let modified = await this.modifiedTime();
+      if (modified === null && this.lastModified !== 0) {
+        // Some tools replace a file by deleting it and writing it again.
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+        modified = await this.modifiedTime();
+      }
+      if (modified === null) {
+        this.patterns = [];
+        this.rules = [];
+        this.readonlyRules = [];
+        this.lastModified = 0;
+        Debug.log('MCPIgnore: No .mcpignore file found, no exclusions active');
         return;
       }
+      if (modified === this.lastModified) return;
 
-      const content = await adapter.read(this.ignorePath);
-      this.parseIgnoreContent(content);
-      this.lastModified = stat?.mtime || Date.now();
-      
+      this.parseIgnoreContent(await this.app.vault.adapter.read(this.ignorePath));
+      this.lastModified = modified;
       Debug.log(`MCPIgnore: Loaded ${this.patterns.length} exclusion patterns`);
-    } catch {
-      // File doesn't exist or can't be read - no exclusions
-      this.patterns = [];
-      this.rules = [];
-      this.readonlyRules = [];
-      this.lastModified = 0;
-      Debug.log('MCPIgnore: No .mcpignore file found, no exclusions active');
+    } catch (error) {
+      Debug.error('MCPIgnore: Could not read .mcpignore; the rules read before stay in force:', error);
+    }
+  }
+
+  /** When .mcpignore was last changed, or null when there is no such file. */
+  private async modifiedTime(): Promise<number | null> {
+    try {
+      const stat = await this.app.vault.adapter.stat(this.ignorePath);
+      return stat ? stat.mtime : null;
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return null;
+      throw error;
     }
   }
 

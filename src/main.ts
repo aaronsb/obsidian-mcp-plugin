@@ -1512,7 +1512,7 @@ class MCPSettingTab extends PluginSettingTab {
 			
 			// Helper text
 			statusEl.createEl('p', {
-				text: 'Save patterns in .mcpignore file before reloading',
+				text: 'A saved change to .mcpignore applies to the next request from a client.',
 				cls: 'setting-item-description mcp-security-note'
 			});
 			
