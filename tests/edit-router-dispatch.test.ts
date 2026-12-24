@@ -68,6 +68,19 @@ describe('edit operation dispatch (router -> operations/edit.ts)', () => {
     expect(api.files.get('a.md')).toBe('hello there');
   });
 
+  it.each(['$$x^2$$', "cost in $' units", 'a $& b', 'pre $` post'])(
+    'window inserts %j literally',
+    async (newText) => {
+      const { router, api } = setup({ 'a.md': '# Math\nFORMULA\ntail' });
+      await router.route({
+        operation: 'edit',
+        action: 'window',
+        params: { path: 'a.md', oldText: 'FORMULA', newText }
+      });
+      expect(api.files.get('a.md')).toBe(`# Math\n${newText}\ntail`);
+    }
+  );
+
   it('window surfaces a no-match result as an error and leaves the file alone', async () => {
     const { router, api } = setup({ 'a.md': 'hello world' });
     const response = await router.route({

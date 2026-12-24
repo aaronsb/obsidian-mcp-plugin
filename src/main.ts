@@ -13,7 +13,7 @@ import {
 	visibilityKeysFor, visibilityRowValue, visibilityTreeActions,
 } from './tools/semantic-tools';
 import { addableCommands, allowlistEntries, listCommands } from './utils/obsidian-commands';
-import { MCPPluginSettings, mergeLoadedSettings } from './plugin-settings';
+import { DEFAULT_SETTINGS, MCPPluginSettings, mergeLoadedSettings } from './plugin-settings';
 import { classifyFromSettings, normalizeBindInput, resolveListenHost } from './utils/network-classifier';
 import { clientUrl, getClientSetups } from './utils/client-setup';
 
@@ -317,7 +317,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 	async checkPortConflict(port: number): Promise<'available' | 'this-server' | 'in-use'> {
 		try {
 			// Check if this is our own server
-			if (this.mcpServer?.isServerRunning() && this.settings.httpPort === port) {
+			if (this.mcpServer?.isServerRunning() && this.mcpServer.getPort() === port) {
 				return 'this-server';
 			}
 
@@ -554,7 +554,7 @@ function writePath(obj: Record<string, unknown>, path: string, value: unknown): 
 	cur[last] = value;
 }
 
-class MCPSettingTab extends PluginSettingTab {
+export class MCPSettingTab extends PluginSettingTab {
 	private selectedClient = 'claude-desktop';
 	private renderedClientValues = '';
 	plugin: ObsidianMCPPlugin;
@@ -715,10 +715,6 @@ class MCPSettingTab extends PluginSettingTab {
 				}
 				break;
 
-			case 'httpsPort':
-				await this.noticeIfPortInUse(value as number, 'HTTPS');
-				break;
-
 			case 'bindMode':
 				if (value !== 'custom') {
 					s.customBindHost = '';
@@ -850,7 +846,7 @@ class MCPSettingTab extends PluginSettingTab {
 					name: 'Server port',
 					desc: 'Port for the server (default: 3001)',
 					aliases: ['http port'],
-					render: (setting) => this.renderHttpPortRow(setting),
+					render: (setting) => this.renderPortRow(setting, 'httpPort', 'Port for HTTP MCP server (default: 3001)'),
 				},
 				{
 					name: 'Auto-detect port conflicts',
@@ -934,17 +930,7 @@ class MCPSettingTab extends PluginSettingTab {
 					desc: 'Port for secure connections (default: 3443)',
 					aliases: ['https port'],
 					visible: httpsOn,
-					control: {
-						type: 'number',
-						key: 'httpsPort',
-						placeholder: '3443',
-						min: 1,
-						max: 65535,
-						step: 1,
-						validate: (port) => Number.isInteger(port) && port > 0 && port < 65536
-							? undefined
-							: 'Port must be a whole number between 1 and 65535',
-					},
+					render: (setting) => this.renderPortRow(setting, 'httpsPort', 'Port for secure connections (default: 3443)'),
 				},
 				{
 					name: 'Auto-generate certificate',
@@ -1296,25 +1282,25 @@ class MCPSettingTab extends PluginSettingTab {
 			}));
 	}
 
-	private renderHttpPortRow(setting: Setting): void {
+	private renderPortRow(setting: Setting, key: 'httpPort' | 'httpsPort', desc: string): void {
 		setting.addText(text => {
-			let pendingPort = this.plugin.settings.httpPort;
+			let pendingPort = this.plugin.settings[key];
 			let hasChanges = false;
 
-			text.setPlaceholder('3001')
-				.setValue(this.plugin.settings.httpPort.toString())
+			text.setPlaceholder(DEFAULT_SETTINGS[key].toString())
+				.setValue(this.plugin.settings[key].toString())
 				.onChange((value) => {
 					const port = parseInt(value);
 					if (!isNaN(port) && port > 0 && port < 65536) {
 						pendingPort = port;
-						hasChanges = (port !== this.plugin.settings.httpPort);
+						hasChanges = (port !== this.plugin.settings[key]);
 
 						// Update button visibility and port validation
-						this.updatePortApplyButton(setting, hasChanges, pendingPort);
-						void this.checkPortAvailability(port, setting);
+						this.updatePortApplyButton(setting, hasChanges, pendingPort, desc);
+						void this.checkPortAvailability(port, setting, desc);
 					} else {
 						hasChanges = false;
-						this.updatePortApplyButton(setting, false, pendingPort);
+						this.updatePortApplyButton(setting, false, pendingPort, desc);
 					}
 				});
 
@@ -1328,8 +1314,8 @@ class MCPSettingTab extends PluginSettingTab {
 					const newPort = parseInt(textComponent?.inputEl.value ?? '');
 
 					if (!isNaN(newPort) && newPort > 0 && newPort < 65536) {
-						const oldPort = this.plugin.settings.httpPort;
-						this.plugin.settings.httpPort = newPort;
+						const oldPort = this.plugin.settings[key];
+						this.plugin.settings[key] = newPort;
 						await this.plugin.saveSettings();
 
 						// Auto-restart server if port changed and server is running
@@ -1342,7 +1328,7 @@ class MCPSettingTab extends PluginSettingTab {
 
 						// Hide apply button
 						button.buttonEl.classList.add('mcp-hidden');
-						setting.setDesc('Port for HTTP MCP server (default: 3001)');
+						setting.setDesc(desc);
 					}
 				});
 
@@ -1853,31 +1839,23 @@ class MCPSettingTab extends PluginSettingTab {
 		});
 	}
 
-	private async checkPortAvailability(port: number, setting: Setting): Promise<void> {
+	private async checkPortAvailability(port: number, setting: Setting, desc: string): Promise<void> {
 		if (!this.plugin.settings.autoDetectPortConflicts) return;
 		
 		const status = await this.plugin.checkPortConflict(port);
 		
 		switch (status) {
 			case 'available':
-				setting.setDesc("Port for HTTP MCP server (default: 3001) ✅ available");
+				setting.setDesc(`${desc} ✅ available`);
 				break;
 			case 'this-server':
-				setting.setDesc("Port for HTTP MCP server (default: 3001) 🟢 this server");
+				setting.setDesc(`${desc} 🟢 this server`);
 				break;
 			case 'in-use':
-				setting.setDesc(`Port for HTTP MCP server (default: 3001) ⚠️ Port ${port} in use`);
+				setting.setDesc(`${desc} ⚠️ Port ${port} in use`);
 				break;
 			default:
-				setting.setDesc('Port for HTTP MCP server (default: 3001)');
-		}
-	}
-
-	private async noticeIfPortInUse(port: number, label: string): Promise<void> {
-		if (!this.plugin.settings.autoDetectPortConflicts) return;
-		const status = await this.plugin.checkPortConflict(port);
-		if (status === 'in-use') {
-			new Notice(`⚠️ ${label} port ${port} is already in use`);
+				setting.setDesc(desc);
 		}
 	}
 
@@ -1888,15 +1866,15 @@ class MCPSettingTab extends PluginSettingTab {
 		this.update();
 	}
 
-	private updatePortApplyButton(setting: Setting, hasChanges: boolean, pendingPort: number): void {
+	private updatePortApplyButton(setting: Setting, hasChanges: boolean, pendingPort: number, desc: string): void {
 		const button = setting.components.find((c): c is ButtonComponent => c instanceof ButtonComponent);
 		if (button) {
 			if (hasChanges) {
 				button.buttonEl.classList.remove('mcp-hidden');
-				setting.setDesc(`Port for HTTP MCP server (default: 3001) - Click Apply to change to ${pendingPort}`);
+				setting.setDesc(`${desc} - Click Apply to change to ${pendingPort}`);
 			} else {
 				button.buttonEl.classList.add('mcp-hidden');
-				setting.setDesc('Port for HTTP MCP server (default: 3001)');
+				setting.setDesc(desc);
 			}
 		}
 	}

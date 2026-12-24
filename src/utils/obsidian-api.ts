@@ -784,7 +784,7 @@ export class ObsidianAPI {
     // Apply the operation
     switch (operation) {
       case 'append':
-        lines[blockLineIndex] = lines[blockLineIndex].replace(`^${blockId}`, `${patchContent} ^${blockId}`);
+        lines[blockLineIndex] = lines[blockLineIndex].replace(`^${blockId}`, () => `${patchContent} ^${blockId}`);
         break;
       case 'prepend': {
         const blockContent = lines[blockLineIndex].replace(`^${blockId}`, '').trim();

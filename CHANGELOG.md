@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When path exclusions are on and `.mcpignore` cannot be read, the last rules stay in force. If it could not be read since Obsidian started, requests are refused. They used to be answered without any exclusions.
 - **Add to .mcpignore** and the buttons in the settings no longer replace your rules with the template when the file cannot be read for a moment.
 - Bases formulas follow changes to a note, and formulas with `now()` or `today()` follow the time. They used to keep their first value for as long as the client stayed connected.
+- `edit.window`, `edit.from_buffer` and block appends through `edit.patch` write `$$`, `$&`, `$'` and `` $` `` in the new text as given. They were read as replacement patterns, which changed LaTeX and shell snippets and could copy other parts of the note into the edit.
+- `vault.split` keeps those characters when they are part of the source file name.
 - `vault.split` lists the files it created instead of raw JSON under a "Formatter error" line ([#402](https://github.com/aaronsb/obsidian-mcp-plugin/issues/402)). `vault.copy` of a folder names the destination, the number of files copied and the files it left out, and copies folders with more than 1,000 files whole.
 - `vault.copy` with `overwrite` works when the destination does not exist yet, and a refused copy says why instead of "Source not found".
 - `bases.list`, `bases.read`, `bases.query` and `bases.view` now return readable output instead of raw JSON under a "Formatter error" line ([#391](https://github.com/aaronsb/obsidian-mcp-plugin/issues/391)).
@@ -19,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MCPHttpServer.stop()` now releases its session-manager timer and connection-pool resources even when the server was constructed but never started, fixing the leaked intervals reported in [#352](https://github.com/aaronsb/obsidian-mcp-plugin/issues/352).
 - `vault.search` with a single quoted phrase now returns only the notes that contain the phrase, instead of every note that contains one of its words ([#392](https://github.com/aaronsb/obsidian-mcp-plugin/issues/392)).
 - `vault.search` also requires quoted phrases that appear with other words, with each other, or after `content:`, `file:`, `path:` and `tag:`. Quoted phrases and `AND`/`OR` terms follow `searchStrategy`.
+- The server now starts on another port when the HTTPS port is taken, as it already did for HTTP. A new HTTPS port is set with an **Apply** button and restarts a running server ([#398](https://github.com/aaronsb/obsidian-mcp-plugin/issues/398)).
 
 ### Changed
 - ⚠️ BREAKING: `vault.read` is now **faithful by default** (ADR-203, [#133](https://github.com/aaronsb/obsidian-mcp-plugin/issues/133)). It returns the **complete, byte-exact file source** (no more newline-flattened fragments) when the file fits a ~50k-char budget. Large files return a **verbatim page 1 with absolute line bookends** (`page=N` to continue) instead of a context-breaking raw dump. `returnFullFile: true` is the explicit whole-large-file override; `query`/`strategy`/`maxFragments` still return semantic fragments. The structured envelope no longer double-encodes the body. Clients that relied on the old fragmented default should pass fragment params explicitly.

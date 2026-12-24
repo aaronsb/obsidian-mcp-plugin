@@ -150,7 +150,6 @@ export class MCPHttpServer {
     // to avoid fs module issues in browser environment
     if (plugin?.settings?.httpsEnabled && plugin?.settings?.certificateConfig?.enabled) {
       this.isHttps = true;
-      this.port = plugin.settings.httpsPort ?? 3443;
       // Lazy initialize certificate manager only when needed
       this.certificateManager = null; // Will be initialized when server starts
     } else {
