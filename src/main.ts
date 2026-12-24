@@ -1551,7 +1551,7 @@ class MCPSettingTab extends PluginSettingTab {
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					Debug.log(`Failed to open .mcpignore file: ${message}`);
-					new Notice('❌ Failed to open .mcpignore file');
+					new Notice(`❌ Failed to open .mcpignore file: ${message}`);
 				}
 				})();
 			});
@@ -1592,7 +1592,7 @@ class MCPSettingTab extends PluginSettingTab {
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					Debug.log(`Failed to show .mcpignore file: ${message}`);
-					new Notice('❌ Failed to show file location');
+					new Notice(`❌ Failed to show file location: ${message}`);
 				}
 				})();
 			});
@@ -1618,7 +1618,7 @@ class MCPSettingTab extends PluginSettingTab {
 						this.update(); // Refresh to update status
 					} catch (error) {
 						Debug.log('Failed to create .mcpignore template:', error);
-						new Notice('❌ Failed to create template');
+						new Notice(`❌ Failed to create template: ${error instanceof Error ? error.message : String(error)}`);
 					}
 				})();
 			});

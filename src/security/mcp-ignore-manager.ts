@@ -52,6 +52,8 @@ export class MCPIgnoreManager {
   private isEnabled: boolean = false;
   /** Where the rules come from: a version of the file, no file, or null when it was never read. */
   private source: FileVersion | 'none' | null = null;
+  /** Whether there was a file since exclusions were turned on, or since it was last deleted. */
+  private fileSeen = false;
   private missingSince?: number;
   private missingTimer?: number;
   private running?: Promise<void>;
@@ -70,6 +72,7 @@ export class MCPIgnoreManager {
     if (!enabled) {
       this.stopWaitingForFile();
       this.source = null;
+      this.fileSeen = false;
     }
   }
 
@@ -133,31 +136,34 @@ export class MCPIgnoreManager {
     try {
       found = await this.stat();
     } catch (error) {
-      this.distrustAbsence();
+      // Not proof that the file is missing, so a count of its absence starts again.
+      this.stopWaitingForFile();
+      this.noteFile();
       throw error;
     }
     if (!found) return this.checkMissing(force);
 
     this.stopWaitingForFile();
+    this.noteFile();
     if (!force && isVersion(this.source) && sameVersion(found, this.source)) return;
-    this.distrustAbsence();
     const file = await this.readSettled();
     if (!file) throw new Error('The file disappeared while it was read');
     this.apply(file.content, file.version);
   }
 
-  /** "There is no file" stops being an answer once a file has shown up. Until it is read, nobody knows the rules. */
-  private distrustAbsence(): void {
+  /** Once a file has shown up, "there is no file" is no longer an answer. Until it is read, nobody knows the rules. */
+  private noteFile(): void {
+    this.fileSeen = true;
     if (this.source === 'none') this.source = null;
   }
 
   /**
    * Sync tools replace a file by deleting it and writing it again, so a file
-   * that had rules counts as deleted only after a while. The timer looks again
+   * that was there counts as deleted only after a while. The timer looks again
    * even when no request comes, so that two short gaps are not taken for one long one.
    */
   private checkMissing(force: boolean): void {
-    if (isVersion(this.source) && !force) {
+    if (this.fileSeen && !force) {
       this.missingSince ??= Date.now();
       if (Date.now() - this.missingSince < DELETED_AFTER_MS) {
         this.missingTimer ??= window.setTimeout(() => {
@@ -168,6 +174,7 @@ export class MCPIgnoreManager {
       }
     }
     this.stopWaitingForFile();
+    this.fileSeen = false;
     this.apply('', 'none');
   }
 
@@ -392,8 +399,8 @@ export class MCPIgnoreManager {
    * Create a default .mcpignore file template
    */
   async createDefaultIgnoreFile(): Promise<void> {
-    if (isVersion(this.source)) {
-      throw new Error('.mcpignore is missing, but its rules were in use a moment ago. '
+    if (this.fileSeen) {
+      throw new Error('.mcpignore is missing, but it was there a moment ago. '
         + 'If you deleted it, press "Reload patterns" and try again.');
     }
     const template = `# MCP Plugin Exclusions

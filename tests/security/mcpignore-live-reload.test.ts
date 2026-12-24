@@ -126,7 +126,19 @@ describe('a change to .mcpignore', () => {
     expect(await session.canRead()).toBe(false);
   });
 
-  it('does not take two short gaps for one long one', async () => {
+  it.each(['statFails', 'readFails'] as const)('refuses requests while a file it has never read is missing for a moment (%s)', async (failure) => {
+    await start({ text: HIDE, mtime: 1 }, { [failure]: true });
+    expect(await session.read()).toContain('.mcpignore cannot be read');
+    const saved = disk.state;
+    disk[failure] = false;
+    disk.state = null;
+    expect(await session.read()).toContain('.mcpignore cannot be read');
+    await expect(session.ignoreManager.addPattern('work/')).rejects.toThrow('missing');
+    disk.state = saved;
+    expect(await session.canRead()).toBe(false);
+  });
+
+  it.each([false, true])('does not take two short gaps for one long one (file locked in between: %s)', async (locked) => {
     const timers: (() => void)[] = [];
     const realTimeout = window.setTimeout.bind(window);
     jest.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms: number) =>
@@ -137,9 +149,11 @@ describe('a change to .mcpignore', () => {
     disk.state = null;
     expect(await session.canRead()).toBe(false);
     disk.state = saved;
+    disk.statFails = locked;
     expect(timers).toHaveLength(1);
     timers[0](); // Ten seconds later, without any request in between.
     await new Promise((resolve) => { realTimeout(resolve, 20); });
+    disk.statFails = false;
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now + 3_600_000);
     disk.state = null;
