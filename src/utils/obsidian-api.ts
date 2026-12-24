@@ -664,8 +664,26 @@ export class ObsidianAPI {
     }
   }
 
+  /** Indexes of the lines in fenced code blocks, where a '#' does not start a heading */
+  private fencedLines(lines: string[]): Set<number> {
+    const fenced = new Set<number>();
+    let openFence = '';
+    lines.forEach((line, i) => {
+      const [, fence, rest] = /^\s*(`{3,}|~{3,})(.*)/.exec(line) ?? [];
+      if (openFence) {
+        fenced.add(i);
+        if (fence?.startsWith(openFence) && !rest.trim()) openFence = '';
+      } else if (fence && !(fence.startsWith('`') && rest.includes('`'))) {
+        fenced.add(i);
+        openFence = fence;
+      }
+    });
+    return fenced;
+  }
+
   private patchHeading(content: string, headingPath: string, operation: string, patchContent: string): string {
     const lines = content.split('\n');
+    const fenced = this.fencedLines(lines);
     const headingHierarchy = headingPath.split('::').map(h => h.trim());
     
     // Find the target heading
@@ -675,7 +693,7 @@ export class ObsidianAPI {
     
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+      const headingMatch = fenced.has(i) ? null : line.match(/^(#{1,6})\s+(.+)$/);
       
       if (headingMatch) {
         const level = headingMatch[1].length;
@@ -690,7 +708,7 @@ export class ObsidianAPI {
             targetLineIndex = i;
             // Find where this section ends
             for (let j = i + 1; j < lines.length; j++) {
-              const nextHeadingMatch = lines[j].match(/^(#{1,6})\s+/);
+              const nextHeadingMatch = fenced.has(j) ? null : lines[j].match(/^(#{1,6})\s+/);
               if (nextHeadingMatch && nextHeadingMatch[1].length <= level) {
                 endLineIndex = j;
                 break;
