@@ -147,11 +147,11 @@ export class ExpressionEvaluator {
 
       // File functions
       hasTag: (...tags: string[]) => {
-        const fileTags = cache ? (getAllTags(cache) || []) : [];
+        const fileTags = (cache ? (getAllTags(cache) || []) : []).map(tag => tag.toLowerCase());
         return tags.some(tag => {
           // Handle both with and without # prefix
-          const normalizedTag = tag.startsWith('#') ? tag : `#${tag}`;
-          return fileTags.includes(normalizedTag);
+          const normalizedTag = (tag.startsWith('#') ? tag : `#${tag}`).toLowerCase();
+          return fileTags.some(t => t === normalizedTag || t.startsWith(`${normalizedTag}/`));
         });
       },
       
