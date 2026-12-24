@@ -60,8 +60,10 @@ export class AdvancedSearchService {
       return [];
     }
 
-    const normalizedQuery = this.normalizeQuery(query);
-    const queryTokens = this.tokenize(normalizedQuery);
+    const queryWords = this.tokenize(query);
+    const mainWords = queryWords.filter(word => !this.isMinorWord(word));
+    // "AI" or "to do" has nothing else to look for
+    const queryTokens = mainWords.length > 0 ? mainWords : queryWords;
     
     // Get all files in the vault
     const files = this.app.vault.getFiles();
@@ -280,8 +282,10 @@ export class AdvancedSearchService {
   /**
    * Calculate token-based score using TF-IDF-like approach
    */
-  private calculateTokenScore(tokens: string[], queryTokens: string[]): number {
+  private calculateTokenScore(words: string[], queryTokens: string[]): number {
     if (queryTokens.length === 0) return 0;
+
+    const tokens = words.filter(word => queryTokens.includes(word) || !this.isMinorWord(word));
     
     let score = 0;
     const tokenFreq = new Map<string, number>();
@@ -305,25 +309,20 @@ export class AdvancedSearchService {
   }
 
   /**
-   * Tokenize text into searchable terms
+   * Split text into lowercase words, in any script
    */
   private tokenize(text: string): string[] {
     return text
       .toLowerCase()
-      .replace(/[^\w\s]/g, ' ') // Replace punctuation with spaces
-      .split(/\s+/)
-      .filter(token => token.length > 2) // Filter out very short tokens
-      .filter(token => !this.isStopWord(token));
+      .split(/[^\p{L}\p{M}\p{N}_]+/u)
+      .filter(word => word.length > 0);
   }
 
   /**
-   * Normalize query for better matching
+   * Very short and common words say little about a note
    */
-  private normalizeQuery(query: string): string {
-    return query
-      .trim()
-      .replace(/[^\w\s]/g, ' ') // Replace punctuation with spaces
-      .replace(/\s+/g, ' '); // Normalize whitespace
+  private isMinorWord(word: string): boolean {
+    return word.length <= 2 || this.isStopWord(word);
   }
 
   /**
