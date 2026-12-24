@@ -68,7 +68,7 @@ describe('a change to .mcpignore', () => {
     disk = { state, written: [], checks: 0, ...more };
     session = await connect(disk);
   };
-  afterEach(async () => { jest.restoreAllMocks(); await session.close(); });
+  afterEach(async () => { jest.restoreAllMocks(); session.ignoreManager.setEnabled(false); await session.close(); });
 
   it('hides a note from the next request, and shows it again', async () => {
     await start({ text: '# nothing', mtime: 1 });
@@ -108,11 +108,41 @@ describe('a change to .mcpignore', () => {
     expect(await session.fileCount()).toBe(0);
   });
 
-  it('is applied only when the save is complete', async () => {
+  it.each(['statFails', 'readFails'] as const)('refuses requests when a file appears that cannot be read (%s)', async (failure) => {
+    await start(null);
+    expect(await session.canRead()).toBe(true);
+    disk.state = { text: HIDE, mtime: 1 };
+    disk[failure] = true;
+    expect(await session.read()).toContain('.mcpignore cannot be read');
+    disk[failure] = false;
+    expect(await session.canRead()).toBe(false);
+  });
+
+  it.each([0, -1000, 2000])('is applied only when the save is complete, with a clock that is %d ms off', async (off) => {
     await start({ text: HIDE, mtime: 1 });
     expect(await session.canRead()).toBe(false);
-    disk.state = { text: '', mtime: Date.now() };
-    setTimeout(() => { disk.state = { text: `# more\n${HIDE}`, mtime: Date.now() }; }, 60);
+    disk.state = { text: '', mtime: Date.now() + off };
+    setTimeout(() => { disk.state = { text: `# more\n${HIDE}`, mtime: Date.now() + off }; }, 60);
+    expect(await session.canRead()).toBe(false);
+  });
+
+  it('does not take two short gaps for one long one', async () => {
+    const timers: (() => void)[] = [];
+    const realTimeout = window.setTimeout.bind(window);
+    jest.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms: number) =>
+      (ms === 10_000 ? timers.push(run) : realTimeout(run, ms))) as unknown as typeof window.setTimeout);
+    await start({ text: HIDE, mtime: 1 });
+    await session.canRead();
+    const saved = disk.state;
+    disk.state = null;
+    expect(await session.canRead()).toBe(false);
+    disk.state = saved;
+    expect(timers).toHaveLength(1);
+    timers[0](); // Ten seconds later, without any request in between.
+    await new Promise((resolve) => { realTimeout(resolve, 20); });
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 3_600_000);
+    disk.state = null;
     expect(await session.canRead()).toBe(false);
   });
 
@@ -152,14 +182,29 @@ describe('a change to .mcpignore', () => {
     expect(disk.checks).toBeLessThanOrEqual(4);
   });
 
+  it('from the context menu creates the file when there is none', async () => {
+    await start(null);
+    await session.canRead();
+    await session.ignoreManager.addPattern(HIDE);
+    expect(disk.state?.text).toContain(`\n${HIDE}\n`);
+    expect(await session.canRead()).toBe(false);
+  });
+
   it('from the context menu keeps the rules that are there', async () => {
     await start({ text: `${HIDE}\n`, mtime: 1 });
+    await session.canRead();
     for (const failure of ['statFails', 'readFails'] as const) {
       disk[failure] = true;
       await expect(session.ignoreManager.addPattern('work/')).rejects.toThrow('busy');
       disk[failure] = false;
     }
+    // Another program has just deleted the file, or has saved half of it.
+    const saved = disk.state;
+    disk.state = null;
+    await expect(session.ignoreManager.addPattern('work/')).rejects.toThrow('missing');
     expect(disk.written).toEqual([]);
+    disk.state = { text: '', mtime: 1 };
+    setTimeout(() => { disk.state = saved; }, 60);
     await session.ignoreManager.addPattern('work/');
     expect(disk.written).toEqual([`${HIDE}\nwork/\n`]);
     expect(await session.canRead()).toBe(false);

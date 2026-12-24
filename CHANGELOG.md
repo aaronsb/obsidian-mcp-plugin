@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- A saved change to `.mcpignore` applies to the next request. It used to wait for **Reload patterns** or a restart. If the file is deleted, its rules stay in force for 10 more seconds, because sync tools delete a file before they write it again.
+- A saved change to `.mcpignore` applies to the next request. It used to wait for **Reload patterns** or a restart. If the file is deleted, its rules stay in force until it has been missing for 10 seconds, because sync tools delete a file before they write it again.
 - When path exclusions are on and `.mcpignore` cannot be read, the last rules stay in force. If it could not be read since Obsidian started, requests are refused. They used to be answered without any exclusions.
 - **Add to .mcpignore** and the buttons in the settings no longer replace your rules with the template when the file cannot be read for a moment.
 - Bases formulas follow changes to a note, and formulas with `now()` or `today()` follow the time. They used to keep their first value for as long as the client stayed connected.
