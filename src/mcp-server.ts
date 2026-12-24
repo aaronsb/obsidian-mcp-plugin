@@ -243,19 +243,13 @@ export class MCPHttpServer {
     this.app.use(cors({
       origin: '*',
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'Mcp-Session-Id'],
+      allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'Mcp-Session-Id', 'Mcp-Protocol-Version'],
       exposedHeaders: ['Mcp-Session-Id']
     }));
 
-    // JSON body parser
-    this.app.use(express.json());
-    
     // Request logging for debugging (moved before auth to see all requests)
     this.app.use((req, res, next) => {
-      Debug.log(`📡 ${req.method} ${req.url}`, {
-        headers: req.headers,
-        body: req.body ? JSON.stringify(req.body).substring(0, 200) : ''
-      });
+      Debug.log(`📡 ${req.method} ${req.url}`, { headers: req.headers });
       next();
     });
     
@@ -286,16 +280,24 @@ export class MCPHttpServer {
       Debug.log(`❌ Auth failed: ${decision.reason}`);
       res.status(decision.status).json({ error: decision.error });
     });
+
+    // JSON body parser. After authentication, because its error for a malformed
+    // body holds a stack trace.
+    this.app.use(express.json());
+    this.app.use((req, _res, next) => {
+      if (req.body) Debug.log('📡 Body:', JSON.stringify(req.body).substring(0, 200));
+      next();
+    });
   }
 
   private setupRoutes(): void {
-    // Health check endpoint
+    // Health check endpoint. It names nothing from the vault: without an API key,
+    // a website can read it, since browsers send no Origin with some GET requests.
     this.app.get('/', (req, res) => {
       const response = {
         name: 'Semantic Notes Vault MCP',
         version: getVersion(),
         status: 'running',
-        vault: this.obsidianApp.vault.getName(),
         timestamp: new Date().toISOString()
       };
       

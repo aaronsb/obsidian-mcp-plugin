@@ -146,15 +146,17 @@ describe('authorizeRequest', () => {
     const open = [{ authDisabled: true, apiKey: KEY }, { apiKey: '' }];
     it.each([
       'https://evil.example', 'http://evil.example:3001', 'http://localhost.evil.example', 'http://127.evil.example',
-      'http://192.168.1.20', 'null', '',
+      'http://192.168.1.20', 'http://localhost.example', 'http://evillocalhost', 'null', '',
     ])('refuses origin %j when no key is checked', (origin) => {
       for (const settings of open) {
-        expect(authorizeRequest({ method: 'POST', origin, ...settings })).toMatchObject({ allow: false, status: 403, reason: 'website' });
+        for (const method of ['GET', 'POST', 'DELETE']) {
+          expect(authorizeRequest({ method, origin, ...settings })).toMatchObject({ allow: false, status: 403, reason: 'website' });
+        }
       }
     });
 
     it.each([
-      undefined, 'http://localhost:6274', 'http://127.0.0.1:6274', 'http://[::1]:6274', 'app://obsidian.md', 'vscode-webview://abc',
+      undefined, 'http://localhost:6274', 'http://127.0.0.1:6274', 'http://[::1]:6274', 'http://tauri.localhost', 'app://obsidian.md', 'vscode-webview://abc',
     ])('accepts origin %j', (origin) => {
       for (const settings of open) expect(authorizeRequest({ method: 'POST', origin, ...settings }).allow).toBe(true);
     });

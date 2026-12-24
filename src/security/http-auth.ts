@@ -54,16 +54,20 @@ function secretsMatch(a: string, b: string): boolean {
  * True when a web page that does not come from this computer made the request.
  *
  * Binding to loopback does not keep web pages out: the browser runs on this
- * computer too. A browser always sends Origin with a POST, also when a site
- * points its own name at 127.0.0.1, and pages cannot change it. MCP clients
- * send none, or one of their own app (`vscode-webview://…`), which no website
- * can have. `null` is what a sandboxed page sends.
+ * computer too. A browser always sends Origin with a POST or DELETE, also when a
+ * site points its own name at 127.0.0.1, and pages cannot change it. That is
+ * enough to keep them out of /mcp, where a session starts with a POST. Some GET
+ * requests come without Origin, so no GET route may answer with vault data.
+ *
+ * MCP clients send no Origin, or one of their own app (`vscode-webview://…`),
+ * which no website can have. `null` is what a sandboxed page sends. Names under
+ * `.localhost` always mean this computer.
  */
 function isForeignWebsite(origin: string | undefined): boolean {
   if (origin === undefined) return false;
   try {
     const { protocol, hostname } = new URL(origin);
-    return /^https?:$/.test(protocol) && !isLoopbackHost(hostname.replace(/^\[|\]$/g, ''));
+    return /^https?:$/.test(protocol) && !hostname.endsWith('.localhost') && !isLoopbackHost(hostname.replace(/^\[|\]$/g, ''));
   } catch {
     return true;
   }
@@ -88,9 +92,9 @@ export function authorizeRequest(input: AuthInput): AuthDecision {
   const apiKey = input.apiKey;
   if (!apiKey) {
     // Deliberate fail-open, retained for backward compatibility: a vault with no
-    // configured key accepts unauthenticated requests. Contained by loopback
-    // binding in the default configuration, and NOT contained if binding is
-    // widened. Asserted in the tests so the behaviour is a recorded decision
+    // configured key accepts unauthenticated requests from any program that can
+    // reach the server: on this computer by default, on the network when binding
+    // is widened. Websites are refused. Asserted in the tests so the behaviour is a recorded decision
     // rather than an accident.
     if (isForeignWebsite(input.origin)) return WEBSITE_REFUSED;
     return { allow: true, reason: 'no-key-configured' };
