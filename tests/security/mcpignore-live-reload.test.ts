@@ -28,7 +28,7 @@ async function connect(file: { state: { text: string; mtime: number } | null | '
   const ignoreManager = new MCPIgnoreManager(app);
   ignoreManager.setEnabled(true);
   const plugin = { settings: { readOnlyMode: false }, ignoreManager } as unknown as ConstructorParameters<typeof MCPServerPool>[2];
-  const pool = new MCPServerPool(new SecureObsidianAPI(app, undefined, plugin as never), 2, plugin);
+  const pool = new MCPServerPool(new SecureObsidianAPI(app, undefined, plugin), 2, plugin);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await pool.getOrCreateServer('s').connect(serverSide);
   const client = new Client({ name: 't', version: '1' });
