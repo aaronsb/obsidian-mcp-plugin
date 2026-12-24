@@ -91,7 +91,7 @@ and:  # All conditions must be true
 
 or:   # Any condition must be true
   - file.hasTag("urgent")
-  - 'due_date < today() + "7d"'
+  - 'due_date < number(today()) + 7 * 86400000'  # 7 days, in milliseconds
 
 not:  # None of the conditions must be true
   - 'status == "archived"'
@@ -312,7 +312,7 @@ filters:
     - 'type == "task"'
     
 formulas:
-  is_urgent: '(priority == 1) || (due_date < today() + "3d")'
+  is_urgent: '(priority == 1) || (due_date < number(today()) + 3 * 86400000)'
   age_days: '(now() - file.ctime) / 86400000'
   
 views:
