@@ -546,9 +546,9 @@ export async function executeVaultOperation(ctx: RouterContext, action: string, 
         for (let i = 0; i < splitFiles.length; i++) {
           const pattern = outputPattern || '{filename}-{index}{ext}';
           const outputFilename = pattern
-            .replace('{filename}', basename)
+            .replace('{filename}', () => basename)
             .replace('{index}', String(i + 1).padStart(3, '0'))
-            .replace('{ext}', ext);
+            .replace('{ext}', () => ext);
           
           const outputPath = dir ? `${dir}/${outputFilename}` : outputFilename;
           await ctx.api.createFile(outputPath, splitFiles[i].content);
