@@ -6,11 +6,13 @@ const link = (path: string): object => Object.assign(Object.create({ withPath: l
 
 /** An API with one readable and one excluded note, on which the trial queries behave. */
 function apiWith(serialize: () => object) {
-  type Index = { pages: Map<string, { serialize(): object }>; metadataCache: { resolvedLinks: object } };
+  type Prefix = { get(path: string): Set<string>; pathExists(path: string): boolean; nodeExists(path: string): boolean };
+  type Index = { prefix: Prefix; pages: Map<string, { serialize(): object }>; metadataCache: { resolvedLinks: object } };
   return {
     index: {
       pages: new Map([['open.md', { serialize }], ['private/a.md', { serialize }]]),
       links: { getInverse: () => new Set<string>() }, csv: { get: async () => null },
+      prefix: { get: () => new Set(['x.md']), pathExists: () => true, nodeExists: () => true },
       metadataCache: { resolvedLinks: { 'open.md': {}, 'private/a.md': {} }, getFirstLinkpathDest: () => null },
     } as Index,
     async query(dql: string) {
@@ -54,6 +56,30 @@ describe('Dataview guard', () => {
       hasPathRules: true, canRead: (path) => !path.startsWith('private/'), isReadableFile: () => false,
     }) as ReturnType<typeof apiWith>;
     expect(guarded.index.metadataCache.resolvedLinks).toEqual({ 'open.md': {} });
+  });
+
+  it.each([true, false])('answers as if an unreadable path did not exist, with path rules: %s', async (hasPathRules) => {
+    const { index: { prefix } } = await guardDataviewApi(apiWith(() => ({})), {
+      hasPathRules, canRead: (path) => path !== '' && !/^(private\/|file:)/.test(path), isReadableFile: () => false,
+    }) as ReturnType<typeof apiWith>;
+    const answers = (path: string) => [prefix.get(path).size, prefix.pathExists(path), prefix.nodeExists(path)];
+    for (const path of ['private/s.csv', 'private/a', 'file:/etc/x.csv', 'file://server/share/x']) {
+      expect({ path, answers: answers(path) }).toEqual({ path, answers: [0, false, false] });
+    }
+    // LIST without a source asks for ''.
+    for (const path of ['', '/', 'notes']) expect({ path, answers: answers(path) }).toEqual({ path, answers: [1, true, true] });
+  });
+
+  it('refuses file: paths on a Dataview version it does not know', async () => {
+    const inner = { query: jest.fn(async () => 'rows'), pages: jest.fn(() => 'pages') };
+    const guarded = await guardDataviewApi(inner, {
+      hasPathRules: false, canRead: () => true, isReadableFile: () => true,
+    }) as { query(dql: string): Promise<unknown>; pages(source?: string): unknown };
+    await expect(guarded.query('LIST FROM "file://server/share/x"')).rejects.toThrow('file:');
+    expect(() => guarded.pages('"FILE:/x"')).toThrow('file:');
+    expect(inner.query).not.toHaveBeenCalled();
+    expect(inner.pages).not.toHaveBeenCalled();
+    expect([guarded.pages(), guarded.pages('"notes"')]).toEqual(['pages', 'pages']);
   });
 
   it.each([

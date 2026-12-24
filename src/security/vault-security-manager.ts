@@ -306,8 +306,10 @@ export class VaultSecurityManager {
 	 * Fast, pure in-memory check for whether a vault file path is visible to
 	 * READ enumerations (such as `obsidian://vault-info` file counts).
 	 *
-	 * Matches `validateOperation`'s READ visibility policy without per-file
-	 * filesystem `realpathSync` calls or audit-log writes:
+	 * Applies the same path rules as a READ in `validateOperation`, without
+	 * per-file filesystem `realpathSync` calls or audit-log writes. It does not
+	 * refuse names that merely look like traversal, such as `Ideas.../a.md`, so
+	 * such a note can be listed although `validateOperation` refuses its path.
 	 * - Always enforces `permissions.read`, non-empty/no-null-byte input, and
 	 *   config-directory protection (even when `pathValidation === 'disabled'`).
 	 * - When `pathValidation !== 'disabled'`, normalizes the path, refuses it when

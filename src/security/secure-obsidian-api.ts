@@ -138,7 +138,7 @@ export class SecureObsidianAPI extends ObsidianAPI {
 	/**
 	 * Vault file counts for `obsidian://vault-info`, excluding `.mcpignore`d
 	 * paths, `blockedPaths`, the config directory, and paths outside any
-	 * configured allowlist/sandbox so counts match what the client can read.
+	 * configured allowlist/sandbox, so counts match what the client is shown.
 	 */
 	getVaultFileCounts(): VaultFileCounts {
 		const visibleFiles = this.getApp().vault

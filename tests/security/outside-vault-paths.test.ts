@@ -85,7 +85,12 @@ const CALLS: Record<string, [ordinary: string, params: (path: string) => Params]
     [OLD, (startPath) => ({ startPath, targetPath: 'note.md' })],
     [OLD, (targetPath) => ({ startPath: 'note.md', targetPath })],
   ],
-  'dataview.query': [['data.csv', (path) => ({ query: `TABLE c FROM csv("${path}")` })]],
+  'dataview.query': [
+    ['data.csv', (path) => ({ query: `TABLE c FROM csv("${path}")` })],
+    ['notes', (path) => ({ query: `LIST FROM "${path}"` })],
+    [OLD, (path) => ({ query: `LIST FROM "${path}"` })],
+  ],
+  'dataview.list': [['notes', (path) => ({ source: `"${path}"` })]],
   'bases.read': [['all.base', (path) => ({ path })]],
   'bases.query': [['all.base', (path) => ({ path })]],
   'bases.view': [['all.base', (path) => ({ path, viewName: 'v' })]],
@@ -96,7 +101,7 @@ const CALLS: Record<string, [ordinary: string, params: (path: string) => Params]
 const TAKES_NO_PATH: Record<string, string> = {
   'vault.search': 'searches the vault index', 'view.active': 'uses the open note', 'workflow.suggest': 'gives advice',
   'system.info': 'describes the server', 'system.commands': 'lists commands', 'system.execute': 'takes a command id',
-  'system.fetch_web': 'has its own URL checks', 'dataview.list': 'takes a source, not a file',
+  'system.fetch_web': 'has its own URL checks', 
   'dataview.metadata': "looks the path up in Dataview's memory", 'dataview.validate': 'checks syntax only',
   'dataview.status': 'describes the plugin', 'bases.list': 'takes no path',
 };
@@ -125,12 +130,28 @@ function setUp(pathValidation: 'strict' | 'disabled' = 'strict') {
   }])));
   const index = {
     pages: new Map(), links: { getInverse: () => new Set() }, metadataCache: { resolvedLinks: {}, getFirstLinkpathDest: () => null },
+    // As in Dataview's PrefixIndex, which passes the text of the query to the vault.
+    prefix: {
+      get: (path: string) => { resolve(path || '/'); return new Set<string>(); },
+      pathExists: (path: string) => resolve(path || '/') !== null,
+      nodeExists: (path: string) => resolve(path || '/') instanceof TFolder,
+    },
     csv: { get: async (path: string) => { ask(path); return { successful: true, value: [] }; } },
   };
   const dataview = {
     index,
-    async query(this: { index: typeof index }, dql: string) {
-      return this.index.csv.get(/csv\("(.+)"\)/.exec(dql)?.[1] ?? '').then(() => ({ successful: true, value: { type: 'list', values: [] } }));
+    async query(this: { index: typeof index; pages(source: string): unknown }, dql: string) {
+      const csv = /csv\("(.+)"\)/.exec(dql)?.[1];
+      if (csv) await this.index.csv.get(csv);
+      else this.pages(dql.replace('LIST FROM ', ''));
+      return { successful: true, value: { type: 'list', values: [] } };
+    },
+    pages(this: { index: typeof index }, source: string) {
+      const path = source.slice(1, -1);
+      const { prefix } = this.index;
+      if (prefix.nodeExists(path)) prefix.get(path);
+      else if (!prefix.pathExists(path)) prefix.pathExists(`${path}.md`);
+      return { length: 0, array: () => [] };
     },
   };
   const app = {

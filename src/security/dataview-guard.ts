@@ -15,12 +15,16 @@ import { withOverrides } from './readable-app';
  * and web addresses. It is limited to files in the vault, with or without
  * exclusions.
  *
+ * `FROM "some/path"` makes Dataview look that path up in the vault, where a
+ * `file:` path reaches the disk and the answer shows whether the file exists.
+ * The lookups are limited in the same way.
+ *
  * `index` is internal to Dataview. When it does not look as expected, or trial
  * queries do not behave, access is refused if any exclusion is in force.
  *
  * References:
  * - Dataview 0.5.68: src/api/plugin-api.ts, src/query/engine.ts,
- *   src/data-index/resolver.ts, src/data-index/index.ts (CsvCache).
+ *   src/data-index/resolver.ts, src/data-index/index.ts (CsvCache, PrefixIndex).
  */
 
 interface Page {
@@ -31,6 +35,11 @@ interface DataviewIndex {
   pages: Map<string, Page>;
   links: { getInverse(path: string): ReadonlySet<string> };
   csv: { get(path: string): Promise<unknown> };
+  prefix: {
+    get(path: string, filter?: (path: string) => boolean): Set<string>;
+    pathExists(path: string): boolean;
+    nodeExists(path: string): boolean;
+  };
   metadataCache: {
     resolvedLinks: Record<string, Record<string, number>>;
     getFirstLinkpathDest(link: string, source: string): { path: string } | null;
@@ -57,6 +66,9 @@ function hasExpectedShape(api: unknown): api is GuardableApi {
   return index?.pages instanceof Map
     && typeof index.links?.getInverse === 'function'
     && typeof index.csv?.get === 'function'
+    && typeof index.prefix?.get === 'function'
+    && typeof index.prefix.pathExists === 'function'
+    && typeof index.prefix.nodeExists === 'function'
     && typeof index.metadataCache?.resolvedLinks === 'object'
     && typeof index.metadataCache.getFirstLinkpathDest === 'function';
 }
@@ -124,12 +136,19 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
   const { hasPathRules, canRead, isReadableFile } = rules;
   if (!hasExpectedShape(api)) {
     if (hasPathRules) throw new Error(REFUSAL);
-    return withoutCsv(api as Pick<GuardableApi, 'query'>);
+    return withoutFiles(api as UnknownApi);
   }
 
   const { index } = api;
-  const { links, csv, metadataCache } = index;
-  const csvOverride = {
+  const { links, csv, prefix, metadataCache } = index;
+  // The vault's own root is always there; what it holds is filtered through `pages`.
+  const canLookUp = (path: string) => path === '' || path === '/' || canRead(path);
+  const fileOverrides = {
+    prefix: withOverrides(prefix, {
+      get: (path: string, filter?: (path: string) => boolean) => canLookUp(path) ? prefix.get(path, filter) : new Set(),
+      pathExists: (path: string) => canLookUp(path) && prefix.pathExists(path),
+      nodeExists: (path: string) => canLookUp(path) && prefix.nodeExists(path),
+    }),
     csv: withOverrides(csv, {
       get: async (path: string) => {
         if (!isReadableFile(path)) throw new Error('csv() can only read a CSV file in the vault, by its full vault path');
@@ -137,7 +156,7 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
       },
     }),
   };
-  if (!hasPathRules) return withOverrides(api, { index: withOverrides(index, csvOverride) });
+  if (!hasPathRules) return withOverrides(api, { index: withOverrides(index, fileOverrides) });
 
   const pages = [...index.pages].filter(([path]) => canRead(path)).map(([path, page]) => [path, withOverrides(page, {
     serialize: (...args: unknown[]) => trimLinks(page.serialize(...args), canRead),
@@ -145,7 +164,7 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
 
   const guarded = withOverrides(api, {
     index: withOverrides(index, {
-      ...csvOverride,
+      ...fileOverrides,
       pages: new Map(pages),
       links: withOverrides(links, {
         getInverse: (path: string) => new Set([...links.getInverse(path)].filter(canRead)),
@@ -175,13 +194,17 @@ export async function guardDataviewApi(api: unknown, rules: DataviewRules): Prom
   return guarded;
 }
 
-/** For an API of unknown structure: refuse queries that name a CSV file, since those cannot be limited. */
-function withoutCsv(api: Pick<GuardableApi, 'query'>): Pick<GuardableApi, 'query'> {
+type UnknownApi = Pick<GuardableApi, 'query'> & { pages?(source?: string): unknown };
+
+/** For an API of unknown structure: refuse text that names a CSV file or a `file:` path, since those cannot be limited. */
+function withoutFiles(api: UnknownApi): UnknownApi {
+  const check = (text = '') => {
+    // Dataview also reads a CSV file for FROM "some/file.csv".
+    if (/\bcsv\s*\(|\.csv\b/i.test(text)) throw new Error('CSV files are not available with this version of Dataview');
+    if (/"\s*file:/i.test(text)) throw new Error('Paths that start with file: are not allowed');
+  };
   return withOverrides(api, {
-    query: async (dql: string) => {
-      // Dataview also reads a CSV file for FROM "some/file.csv".
-      if (/\bcsv\s*\(|\.csv\b/i.test(dql)) throw new Error('CSV files are not available with this version of Dataview');
-      return api.query(dql);
-    },
+    query: async (dql: string) => { check(dql); return api.query(dql); },
+    ...(api.pages && { pages: (source?: string) => { check(source); return api.pages?.(source); } }),
   });
 }

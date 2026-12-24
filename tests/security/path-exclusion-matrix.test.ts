@@ -182,6 +182,7 @@ function fakeDataview(files: TFile[]) {
     index: {
       pages: new Map(pages),
       links: { getInverse: (path: string) => new Set(Object.keys(LINKS).filter((from) => path in LINKS[from])) },
+      prefix: { get: () => new Set(), pathExists: () => true, nodeExists: () => false },
       csv: { get: async () => ({ successful: true, value: [{ cell: 'MARK_CSV' }] }) },
       metadataCache: { resolvedLinks: LINKS, getFirstLinkpathDest: byLinkText },
     } as unknown as Index,
