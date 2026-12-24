@@ -418,12 +418,6 @@ export default class ObsidianMCPPlugin extends Plugin {
 						.setIcon('x-circle')
 						.onClick(async () => {
 							try {
-								// Ensure .mcpignore exists
-								const exists = await this.ignoreManager!.ignoreFileExists();
-								if (!exists) {
-									await this.ignoreManager!.createDefaultIgnoreFile();
-								}
-
 								// Get relative path from vault root
 								const relativePath = file.path;
 								let pattern = relativePath;
@@ -433,21 +427,7 @@ export default class ObsidianMCPPlugin extends Plugin {
 									pattern = relativePath + '/';
 								}
 
-								// Read current content or use empty string if file doesn't exist
-								let currentContent = '';
-								try {
-									currentContent = await this.app.vault.adapter.read('.mcpignore');
-								} catch {
-									Debug.log('.mcpignore not found when reading, will create new');
-									currentContent = '';
-								}
-								
-								// Append new pattern
-								const newContent = currentContent.trimEnd() + '\n' + pattern + '\n';
-								await this.app.vault.adapter.write('.mcpignore', newContent);
-
-								// Reload patterns
-								await this.ignoreManager!.forceReload();
+								await this.ignoreManager!.addPattern(pattern);
 
 								new Notice(`✅ Added "${pattern}" to .mcpignore`);
 								Debug.log(`Added pattern to .mcpignore: ${pattern}`);
@@ -790,7 +770,9 @@ class MCPSettingTab extends PluginSettingTab {
 					if (value === true) {
 						await this.plugin.ignoreManager.loadIgnoreFile();
 						Debug.log('✅ Path exclusions enabled');
-						new Notice('✅ Path exclusions enabled');
+						new Notice(this.plugin.ignoreManager.isReady()
+							? '✅ Path exclusions enabled'
+							: '⚠️ .mcpignore cannot be read. Requests from clients are refused until it can.');
 					} else {
 						Debug.log('🔓 Path exclusions disabled');
 						new Notice('🔓 Path exclusions disabled');
@@ -1512,7 +1494,7 @@ class MCPSettingTab extends PluginSettingTab {
 			
 			// Helper text
 			statusEl.createEl('p', {
-				text: 'Save patterns in .mcpignore file before reloading',
+				text: 'A saved change to .mcpignore applies to the next request from a client.',
 				cls: 'setting-item-description mcp-security-note'
 			});
 			
@@ -1569,7 +1551,7 @@ class MCPSettingTab extends PluginSettingTab {
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					Debug.log(`Failed to open .mcpignore file: ${message}`);
-					new Notice('❌ Failed to open .mcpignore file');
+					new Notice(`❌ Failed to open .mcpignore file: ${message}`);
 				}
 				})();
 			});
@@ -1610,7 +1592,7 @@ class MCPSettingTab extends PluginSettingTab {
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					Debug.log(`Failed to show .mcpignore file: ${message}`);
-					new Notice('❌ Failed to show file location');
+					new Notice(`❌ Failed to show file location: ${message}`);
 				}
 				})();
 			});
@@ -1636,7 +1618,7 @@ class MCPSettingTab extends PluginSettingTab {
 						this.update(); // Refresh to update status
 					} catch (error) {
 						Debug.log('Failed to create .mcpignore template:', error);
-						new Notice('❌ Failed to create template');
+						new Notice(`❌ Failed to create template: ${error instanceof Error ? error.message : String(error)}`);
 					}
 				})();
 			});
@@ -1653,7 +1635,7 @@ class MCPSettingTab extends PluginSettingTab {
 						this.update(); // Refresh to update status
 					} catch (error) {
 						Debug.log('Failed to reload patterns:', error);
-						new Notice('❌ Failed to reload patterns');
+						new Notice('❌ .mcpignore could not be read. The last patterns stay active.');
 					}
 				})();
 			});

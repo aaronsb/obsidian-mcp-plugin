@@ -20,6 +20,18 @@ interface IgnoreRule {
  */
 const READONLY_PREFIX = 'readonly:';
 
+/** How long a request waits for the check of .mcpignore before it goes on with the last rules. */
+const CHECK_LIMIT_MS = 3000;
+/** How long .mcpignore has to be missing before its rules are dropped. */
+const DELETED_AFTER_MS = 10_000;
+/** How long the file has to stay the same before what was read from it counts. */
+const SETTLE_MS = 150;
+
+interface FileVersion { mtime: number; size: number }
+const sameVersion = (a: FileVersion, b: FileVersion): boolean => a.mtime === b.mtime && a.size === b.size;
+const isVersion = (source: FileVersion | 'none' | null): source is FileVersion => source !== null && source !== 'none';
+const pause = (ms: number): Promise<void> => new Promise((resolve) => { window.setTimeout(resolve, ms); });
+
 /**
  * MCPIgnoreManager - Handles .mcpignore file-based path exclusions
  *
@@ -38,7 +50,14 @@ export class MCPIgnoreManager {
   private rules: IgnoreRule[] = [];
   private readonlyRules: IgnoreRule[] = [];
   private isEnabled: boolean = false;
-  private lastModified: number = 0;
+  /** Where the rules come from: a version of the file, no file, or null when it was never read. */
+  private source: FileVersion | 'none' | null = null;
+  /** Whether there was a file since exclusions were turned on, or since it was last deleted. */
+  private fileSeen = false;
+  private missingSince?: number;
+  private missingTimer?: number;
+  private running?: Promise<void>;
+  private next?: Promise<void>;
 
   constructor(app: App) {
     this.app = app;
@@ -46,12 +65,14 @@ export class MCPIgnoreManager {
   }
 
   /**
-   * Enable or disable path exclusions
+   * Enable or disable path exclusions. Enabling needs loadIgnoreFile() as well.
    */
   setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
-    if (enabled) {
-      void this.loadIgnoreFile();
+    if (!enabled) {
+      this.stopWaitingForFile();
+      this.source = null;
+      this.fileSeen = false;
     }
   }
 
@@ -63,32 +84,137 @@ export class MCPIgnoreManager {
   }
 
   /**
-   * Load and parse the .mcpignore file
+   * Bring the rules up to date before a client request. A drive that does not
+   * answer holds the request for a few seconds at most.
+   * @throws when the rules have never been read, because then nobody knows what
+   * the user wants to hide.
    */
-  async loadIgnoreFile(): Promise<void> {
+  async prepareForRequest(): Promise<void> {
     if (!this.isEnabled) return;
+    let timer: number | undefined;
+    const limit = new Promise<void>((resolve) => { timer = window.setTimeout(resolve, CHECK_LIMIT_MS); });
+    await Promise.race([this.loadIgnoreFile(), limit]);
+    window.clearTimeout(timer);
+    if (!this.isReady()) {
+      throw new Error('Path exclusions are on, but .mcpignore cannot be read, so requests are refused. '
+        + 'Check the file, or turn path exclusions off in the plugin settings.');
+    }
+  }
 
+  /** Whether the rules in force come from the file, or from its absence. */
+  isReady(): boolean {
+    return !this.isEnabled || this.source !== null;
+  }
+
+  /**
+   * Read .mcpignore if it has changed. When it cannot be read, the last rules
+   * stay in force: clearing them would show every excluded note.
+   *
+   * Calls that arrive during a check share the next one. The running check may
+   * have looked at the file before their change was saved.
+   */
+  loadIgnoreFile(): Promise<void> {
+    if (!this.isEnabled) return Promise.resolve();
+    if (!this.running) return this.startCheck();
+    this.next ??= this.running.then(() => {
+      this.next = undefined;
+      return this.running ?? this.startCheck();
+    });
+    return this.next;
+  }
+
+  private startCheck(): Promise<void> {
+    this.running = this.check(false)
+      .catch((error) => Debug.error('MCPIgnore: Could not read .mcpignore; the last rules stay in force:', error))
+      .finally(() => { this.running = undefined; });
+    return this.running;
+  }
+
+  /** @throws when the file is there but cannot be read, or keeps changing. */
+  private async check(force: boolean): Promise<void> {
+    let found: FileVersion | null;
     try {
-      const adapter = this.app.vault.adapter;
-      const stat = await adapter.stat(this.ignorePath);
-      
-      // Only reload if file has been modified
-      if (stat && stat.mtime === this.lastModified) {
+      found = await this.stat();
+    } catch (error) {
+      // Not proof that the file is missing, so a count of its absence starts again.
+      this.stopWaitingForFile();
+      this.noteFile();
+      throw error;
+    }
+    if (!found) return this.checkMissing(force);
+
+    this.stopWaitingForFile();
+    this.noteFile();
+    if (!force && isVersion(this.source) && sameVersion(found, this.source)) return;
+    const file = await this.readSettled();
+    if (!file) throw new Error('The file disappeared while it was read');
+    this.apply(file.content, file.version);
+  }
+
+  /** Once a file has shown up, "there is no file" is no longer an answer. Until it is read, nobody knows the rules. */
+  private noteFile(): void {
+    this.fileSeen = true;
+    if (this.source === 'none') this.source = null;
+  }
+
+  /**
+   * Sync tools replace a file by deleting it and writing it again, so a file
+   * that was there counts as deleted only after a while. The timer looks again
+   * even when no request comes, so that two short gaps are not taken for one long one.
+   */
+  private checkMissing(force: boolean): void {
+    if (this.fileSeen && !force) {
+      this.missingSince ??= Date.now();
+      if (Date.now() - this.missingSince < DELETED_AFTER_MS) {
+        this.missingTimer ??= window.setTimeout(() => {
+          this.missingTimer = undefined;
+          void this.loadIgnoreFile();
+        }, DELETED_AFTER_MS);
         return;
       }
+    }
+    this.stopWaitingForFile();
+    this.fileSeen = false;
+    this.apply('', 'none');
+  }
 
-      const content = await adapter.read(this.ignorePath);
-      this.parseIgnoreContent(content);
-      this.lastModified = stat?.mtime || Date.now();
-      
-      Debug.log(`MCPIgnore: Loaded ${this.patterns.length} exclusion patterns`);
-    } catch {
-      // File doesn't exist or can't be read - no exclusions
-      this.patterns = [];
-      this.rules = [];
-      this.readonlyRules = [];
-      this.lastModified = 0;
-      Debug.log('MCPIgnore: No .mcpignore file found, no exclusions active');
+  private stopWaitingForFile(): void {
+    window.clearTimeout(this.missingTimer);
+    this.missingTimer = undefined;
+    this.missingSince = undefined;
+  }
+
+  /**
+   * The content of the file once it has stopped changing, or null when there is
+   * no file. A single read can return half of a save. Its date does not tell,
+   * because a network drive has its own clock.
+   */
+  private async readSettled(): Promise<{ content: string; version: FileVersion } | null> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const version = await this.stat();
+      if (!version) return null;
+      const content = await this.app.vault.adapter.read(this.ignorePath);
+      await pause(SETTLE_MS);
+      const after = await this.stat();
+      if (after && sameVersion(version, after)) return { content, version };
+    }
+    throw new Error('The file keeps changing');
+  }
+
+  private apply(content: string, source: FileVersion | 'none'): void {
+    this.parseIgnoreContent(content);
+    this.source = source;
+    Debug.log(`MCPIgnore: Loaded ${this.patterns.length} exclusion patterns`);
+  }
+
+  /** The current version of .mcpignore, or null when there is no such file. */
+  private async stat(): Promise<FileVersion | null> {
+    try {
+      const stat = await this.app.vault.adapter.stat(this.ignorePath);
+      return stat ? { mtime: stat.mtime, size: stat.size } : null;
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return null;
+      throw error;
     }
   }
 
@@ -264,7 +390,7 @@ export class MCPIgnoreManager {
       enabled: this.isEnabled,
       patternCount: this.patterns.length,
       readonlyPatternCount: this.readonlyRules.length,
-      lastModified: this.lastModified,
+      lastModified: isVersion(this.source) ? this.source.mtime : 0,
       filePath: this.ignorePath
     };
   }
@@ -273,6 +399,10 @@ export class MCPIgnoreManager {
    * Create a default .mcpignore file template
    */
   async createDefaultIgnoreFile(): Promise<void> {
+    if (this.fileSeen) {
+      throw new Error('.mcpignore is missing, but it was there a moment ago. '
+        + 'If you deleted it, press "Reload patterns" and try again.');
+    }
     const template = `# MCP Plugin Exclusions
 # Syntax: https://git-scm.com/docs/gitignore
 # Lines starting with # are comments
@@ -368,17 +498,23 @@ export class MCPIgnoreManager {
 
   /**
    * Check if .mcpignore file exists
+   * @throws when that cannot be told. Callers create the file when it does not
+   * exist, which would overwrite the user's rules.
    */
   async ignoreFileExists(): Promise<boolean> {
-    try {
-      // Force fresh check - no caching
-      const stat = await this.app.vault.adapter.stat(this.ignorePath);
-      return stat !== null && stat !== undefined;
-    } catch {
-      // File doesn't exist
-      Debug.log(`MCPIgnore: File check for ${this.ignorePath} - does not exist`);
-      return false;
-    }
+    return await this.stat() !== null;
+  }
+
+  /**
+   * Add a pattern to .mcpignore, creating the file if there is none.
+   * @throws when the file cannot be read. It is then left as it is.
+   */
+  async addPattern(pattern: string): Promise<void> {
+    if (!await this.ignoreFileExists()) await this.createDefaultIgnoreFile();
+    const file = await this.readSettled();
+    if (!file) throw new Error('The file disappeared while it was read');
+    await this.app.vault.adapter.write(this.ignorePath, `${file.content.trimEnd()}\n${pattern}\n`);
+    await this.forceReload();
   }
 
   /**
@@ -390,10 +526,14 @@ export class MCPIgnoreManager {
   }
 
   /**
-   * Force reload the ignore file (for manual refresh)
+   * Read the file again now, also when it looks unchanged or was just deleted.
+   * @throws when it cannot be read. The last rules then stay in force.
    */
   async forceReload(): Promise<void> {
-    this.lastModified = 0;
-    await this.loadIgnoreFile();
+    if (!this.isEnabled) return;
+    while (this.running) await this.running;
+    const check = this.check(true);
+    this.running = check.catch(() => undefined).finally(() => { this.running = undefined; });
+    await check;
   }
 }
