@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A saved change to `.mcpignore` applies to the next request. It used to wait for **Reload patterns** or a restart. If the file is deleted, its rules stay in force until it has been missing for 10 seconds, because sync tools delete a file before they write it again.
 - When path exclusions are on and `.mcpignore` cannot be read, the last rules stay in force. If it could not be read since Obsidian started, requests are refused. They used to be answered without any exclusions.
 - **Add to .mcpignore** and the buttons in the settings no longer replace your rules with the template when the file cannot be read for a moment.
+- `graph.traverse` applies `tagFilter`, which it used to ignore, and applies `fileFilter` together with `folderFilter`. A `folderFilter` of `work` no longer matches `workshop/`.
 - Bases formulas follow changes to a note, and formulas with `now()` or `today()` follow the time. They used to keep their first value for as long as the client stayed connected.
 - `edit.window`, `edit.from_buffer` and block appends through `edit.patch` write `$$`, `$&`, `$'` and `` $` `` in the new text as given. They were read as replacement patterns, which changed LaTeX and shell snippets and could copy other parts of the note into the edit.
 - `vault.split` keeps those characters when they are part of the source file name.
