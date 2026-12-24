@@ -61,7 +61,7 @@ export async function executeEditOperation(ctx: RouterContext, action: string, p
     case 'at_line': {
       // Get content to insert
       let insertContent = paramStr(params, 'content');
-      if (!insertContent) {
+      if (insertContent === undefined) {
         const buffered = buffer.retrieve();
         if (!buffered) {
           throw new Error('No content provided and no buffered content found');
