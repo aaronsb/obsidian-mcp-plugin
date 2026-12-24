@@ -411,6 +411,7 @@ const PAST_TENSE = { move: 'moved', rename: 'renamed', copy: 'copied' } as const
 
 export function formatFileMove(response: FileMoveResponse): string {
   const lines: string[] = [];
+  const skipped = response.skippedFiles ?? [];
 
   const icon = response.success ? '✓' : '✗';
   const verb = response.operation.charAt(0).toUpperCase() + response.operation.slice(1);
@@ -423,15 +424,14 @@ export function formatFileMove(response: FileMoveResponse): string {
     lines.push(property('To', response.destination, 0));
     if (response.filesCount !== undefined) lines.push(property('Files copied', response.filesCount, 0));
     lines.push('');
-    lines.push(`Successfully ${PAST_TENSE[response.operation]}.`);
-    const skipped = response.skippedFiles ?? [];
-    if (skipped.length > 0) {
-      lines.push('', header(2, `Not copied (${skipped.length})`));
-      skipped.slice(0, 20).forEach(path => lines.push(`- ${path}`));
-      if (skipped.length > 20) lines.push(`- ... and ${skipped.length - 20} more`);
-    }
+    lines.push(skipped.length > 0 ? 'Partly copied.' : `Successfully ${PAST_TENSE[response.operation]}.`);
   } else {
-    lines.push(`Failed to ${response.operation} file.`);
+    lines.push(skipped.length > 0 ? 'Nothing was copied.' : `Failed to ${response.operation} file.`);
+  }
+  if (skipped.length > 0) {
+    lines.push('', header(2, `Not copied (${skipped.length})`));
+    skipped.slice(0, 20).forEach(path => lines.push(`- ${path}`));
+    if (skipped.length > 20) lines.push(`- ... and ${skipped.length - 20} more`);
   }
 
   lines.push(summaryFooter());
