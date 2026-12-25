@@ -102,14 +102,19 @@ export function formatFileList(response: FileListResponse | string[]): string {
   // is what the agent passes to the next call, and a nested entry shown as a bare name
   // reads as though it sits directly under `directory`, which it may not.
 
+  // A page is already cut to pageSize, and the next-page hint starts after it, so an
+  // entry left out of a page here is not shown by any later call.
+  const folderLimit = page !== undefined ? folders.length : 20;
+  const fileLimit = page !== undefined ? regularFiles.length : 30;
+
   // Folders first
   if (folders.length > 0) {
     lines.push(header(2, 'Folders'));
-    folders.slice(0, 20).forEach(f => {
+    folders.slice(0, folderLimit).forEach(f => {
       lines.push(`- ${f.path}/`);
     });
-    if (folders.length > 20) {
-      lines.push(`- ... and ${folders.length - 20} more folders`);
+    if (folders.length > folderLimit) {
+      lines.push(`- ... and ${folders.length - folderLimit} more folders`);
     }
     lines.push('');
   }
@@ -117,12 +122,12 @@ export function formatFileList(response: FileListResponse | string[]): string {
   // Files
   if (regularFiles.length > 0) {
     lines.push(header(2, 'Files'));
-    regularFiles.slice(0, 30).forEach(f => {
+    regularFiles.slice(0, fileLimit).forEach(f => {
       const sizeText = f.size !== undefined ? ` (${formatFileSize(f.size)})` : '';
       lines.push(`- ${f.path}${sizeText}`);
     });
-    if (regularFiles.length > 30) {
-      lines.push(`- ... and ${regularFiles.length - 30} more files`);
+    if (regularFiles.length > fileLimit) {
+      lines.push(`- ... and ${regularFiles.length - fileLimit} more files`);
     }
     lines.push('');
   }
